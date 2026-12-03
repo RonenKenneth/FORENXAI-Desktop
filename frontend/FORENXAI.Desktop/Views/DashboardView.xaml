@@ -13,6 +13,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- HEADER -->
@@ -414,8 +415,133 @@
 
                 </Border>
 
+            </Grid>
+
+            <!-- RIGHT SIDE -->
+            <Grid Grid.Column="1"
+                  Margin="10,0,0,0">
+
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- SELECTED THREAT -->
+                <Border Grid.Row="0"
+                        Background="#111827"
+                        CornerRadius="10"
+                        Padding="18"
+                        Margin="0,0,0,14">
+
+                    <Grid>
+
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0">
+
+                                <TextBlock Text="SELECTED THREAT"
+                                           Foreground="#94A3B8"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"/>
+
+                                <TextBlock x:Name="SelectedThreatClassText"
+                                           Text="Select a threat flow"
+                                           Foreground="#F87171"
+                                           FontSize="22"
+                                           FontWeight="Bold"
+                                           Margin="0,6,0,0"/>
+
+                            </StackPanel>
+
+                            <Button x:Name="OpenXaiButton"
+                                    Grid.Column="1"
+                                    Content="OPEN XAI"
+                                    Width="125"
+                                    Height="38"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    Click="OpenXai_Click"
+                                    Background="#2563EB"
+                                    Foreground="White"
+                                    BorderThickness="0"
+                                    FontWeight="SemiBold"
+                                    Cursor="Hand"
+                                    ToolTip="Open the selected threat in the XAI investigation view"/>
+
+                        </Grid>
+
+                        <Grid Grid.Row="1"
+                              Margin="0,18,0,0">
+
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Flow Index"
+                                           Foreground="#64748B"
+                                           FontSize="11"/>
+                                <TextBlock x:Name="SelectedFlowIndexText"
+                                           Text="--"
+                                           Foreground="White"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Margin="0,4,0,0"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="Confidence"
+                                           Foreground="#64748B"
+                                           FontSize="11"/>
+                                <TextBlock x:Name="SelectedConfidenceText"
+                                           Text="--"
+                                           Foreground="#60A5FA"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Margin="0,4,0,0"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Explanation"
+                                           Foreground="#64748B"
+                                           FontSize="11"/>
+                                <TextBlock x:Name="SelectedExplanationText"
+                                           Text="Select a row below"
+                                           Foreground="#CBD5E1"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Margin="0,4,0,0"/>
+                            </StackPanel>
+
+                        </Grid>
+
+                    </Grid>
+
+                </Border>
+
+            </Grid>
+
+        </Grid>
+
+        <Grid Grid.Row="4" Margin="0,20,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
                 <!-- DETECTED THREATS -->
-                <Border Grid.Row="1"
+                <Border Grid.Column="0"
                         Background="#111827"
                         CornerRadius="10"
                         Padding="16">
@@ -542,239 +668,12 @@
 
                 </Border>
 
-            </Grid>
-
-            <!-- RIGHT SIDE -->
-            <Grid Grid.Column="1"
-                  Margin="10,0,0,0">
-
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <!-- SELECTED THREAT -->
-                <Border Grid.Row="0"
-                        Background="#111827"
-                        CornerRadius="10"
-                        Padding="18"
-                        Margin="0,0,0,14">
-
-                    <Grid>
-
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-
-                        <Grid Grid.Row="0">
-
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Grid.Column="0">
-
-                                <TextBlock Text="SELECTED THREAT"
-                                           Foreground="#94A3B8"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"/>
-
-                                <TextBlock x:Name="SelectedThreatClassText"
-                                           Text="Select a threat flow"
-                                           Foreground="#F87171"
-                                           FontSize="22"
-                                           FontWeight="Bold"
-                                           Margin="0,6,0,0"/>
-
-                            </StackPanel>
-
-                            <Button x:Name="OpenXaiButton"
-                                    Grid.Column="1"
-                                    Content="OPEN XAI"
-                                    Width="125"
-                                    Height="38"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    Click="OpenXai_Click"
-                                    Background="#2563EB"
-                                    Foreground="White"
-                                    BorderThickness="0"
-                                    FontWeight="SemiBold"
-                                    Cursor="Hand"
-                                    ToolTip="Open the selected threat in the XAI investigation view"/>
-
-                        </Grid>
-
-                        <Grid Grid.Row="1"
-                              Margin="0,18,0,0">
-
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="Flow Index"
-                                           Foreground="#64748B"
-                                           FontSize="11"/>
-                                <TextBlock x:Name="SelectedFlowIndexText"
-                                           Text="--"
-                                           Foreground="White"
-                                           FontSize="15"
-                                           FontWeight="SemiBold"
-                                           Margin="0,4,0,0"/>
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Text="Confidence"
-                                           Foreground="#64748B"
-                                           FontSize="11"/>
-                                <TextBlock x:Name="SelectedConfidenceText"
-                                           Text="--"
-                                           Foreground="#60A5FA"
-                                           FontSize="15"
-                                           FontWeight="SemiBold"
-                                           Margin="0,4,0,0"/>
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Explanation"
-                                           Foreground="#64748B"
-                                           FontSize="11"/>
-                                <TextBlock x:Name="SelectedExplanationText"
-                                           Text="Select a row below"
-                                           Foreground="#CBD5E1"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Margin="0,4,0,0"/>
-                            </StackPanel>
-
-                        </Grid>
-
-                    </Grid>
-
-                </Border>
-
-                <!-- SHAP CONTRIBUTORS -->
-                <Border Grid.Row="1"
-                        Background="#111827"
-                        CornerRadius="10"
-                        Padding="16">
-
-                    <Grid>
-
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-
-                        <StackPanel Grid.Row="0"
-                                    Margin="0,0,0,12">
-
-                            <TextBlock Text="TOP SHAP CONTRIBUTORS"
-                                       Foreground="White"
-                                       FontSize="16"
-                                       FontWeight="Bold"/>
-
-                            <TextBlock Text="Features with the greatest influence on the selected prediction"
-                                       Foreground="#94A3B8"
-                                       FontSize="12"
-                                       Margin="0,4,0,0"/>
-
-                        </StackPanel>
-
-                        <DataGrid x:Name="ShapDataGrid"
-                                  Grid.Row="1"
-                                  AutoGenerateColumns="False"
-                                  IsReadOnly="True"
-                                  CanUserAddRows="False"
-                                  CanUserDeleteRows="False"
-                                  SelectionMode="Single"
-                                  SelectionUnit="FullRow"
-                                  Background="#0F172A"
-                                  Foreground="#E2E8F0"
-                                  BorderBrush="#1E293B"
-                                  BorderThickness="1"
-                                  GridLinesVisibility="Horizontal"
-                                  HorizontalGridLinesBrush="#1E293B"
-                                  VerticalGridLinesBrush="#1E293B"
-                                  HeadersVisibility="Column"
-                                  RowHeight="40"
-                                  ColumnHeaderHeight="38"
-                                  MaxHeight="484"
-                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                                  ScrollViewer.CanContentScroll="True"
-                                  EnableRowVirtualization="True"
-                                  VirtualizingPanel.IsVirtualizing="True"
-                                  VirtualizingPanel.VirtualizationMode="Recycling">
-
-                            <DataGrid.ColumnHeaderStyle>
-                                <Style TargetType="DataGridColumnHeader">
-                                    <Setter Property="Background" Value="#0B1220"/>
-                                    <Setter Property="Foreground" Value="#94A3B8"/>
-                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                    <Setter Property="Padding" Value="12,10"/>
-                                    <Setter Property="BorderBrush" Value="#1E293B"/>
-                                    <Setter Property="BorderThickness" Value="0,0,0,1"/>
-                                </Style>
-                            </DataGrid.ColumnHeaderStyle>
-                            <DataGrid.CellStyle>
-                                <Style TargetType="DataGridCell">
-                                    <Setter Property="Padding" Value="10,7"/>
-                                    <Setter Property="BorderThickness" Value="0"/>
-                                    <Setter Property="VerticalContentAlignment" Value="Center"/>
-                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-                                </Style>
-                            </DataGrid.CellStyle>
-
-                            <DataGrid.RowStyle>
-                                <Style TargetType="DataGridRow">
-                                    <Setter Property="Foreground" Value="#E2E8F0"/>
-                                    <Setter Property="Background" Value="#111827"/>
-                                    <Setter Property="BorderBrush" Value="#1E293B"/>
-                                    <Setter Property="BorderThickness" Value="0,0,0,1"/>
-                                    <Style.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter Property="Background" Value="#172033"/>
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter Property="Background" Value="#1E3A8A"/>
-                                            <Setter Property="Foreground" Value="White"/>
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </DataGrid.RowStyle>
-
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="#"
-                                                    Binding="{Binding Rank}"
-                                                    Width="45"/>
-                                <DataGridTextColumn Header="Feature"
-                                                    Binding="{Binding Feature}"
-                                                    Width="*"/>
-                                <DataGridTextColumn Header="Observed Value"
-                                                    Binding="{Binding RawValue}"
-                                                    Width="125"/>
-                                <DataGridTextColumn Header="SHAP Value"
-                                                    Binding="{Binding ShapValue}"
-                                                    Width="110"/>
-                                <DataGridTextColumn Header="Direction"
-                                                    Binding="{Binding DirectionDisplay}"
-                                                    Width="155"/>
-                            </DataGrid.Columns>
-
-                        </DataGrid>
-
-                    </Grid>
-
-                </Border>
-
-            </Grid>
-
+        <Border Grid.Column="1" Background="#1E293B" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" Padding="20" Margin="10,0,0,0">
+            <StackPanel>
+                <TextBlock Text="SURICATA" Foreground="#F8FAFC" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                <TextBlock x:Name="SuricataAnalysisText" Text="Load a case to view Suricata results." TextWrapping="Wrap" Foreground="#E2E8F0"/>
+            </StackPanel>
+        </Border>
         </Grid>
 
         </Grid>

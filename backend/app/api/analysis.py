@@ -1,8 +1,12 @@
+from app.services.incident_service import build_incidents
+from app.services.analysis_attempt_service import acquire_case, begin_attempt, finish_attempt, read_attempt, update_stage
+from app.services.packet_verification import verify_packet_reference
 from pathlib import Path
 from hashlib import sha256
 import json
 import os
 import re
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -12,7 +16,9 @@ from app.services.flow_service import build_flows
 from app.services.cicflowmeter_service import generate_flow_csv
 from app.services.model_service import classify_flow_csv
 from app.services.shap_service import explain_flow_csv
-from app.services.recommendation_service import get_recommendation
+from app.services.recommendation_service import get_recommendation, build_case_recommendations
+from app.services.suricata_service import analyze_capture as analyze_suricata, public_result as public_suricata_result
+from app.services.recommendation_rag_service import generate_case_rag
 
 from app.services.logging_service import (
     logger,
@@ -24,7 +30,8 @@ from app.services.narration_service import (
 
 from app.services.review_service import (
     save_investigator_review,
-    load_investigator_reviews
+    load_investigator_reviews,
+    current_analysis_id,
 )
 
 from app.services.report_service import (
@@ -46,6 +53,15 @@ router = APIRouter(
 )
 
 
+def _record_stage(case_directory, attempt, stage):
+    """Progress reporting is best-effort and must not interrupt analysis."""
+    try:
+        return update_stage(case_directory, attempt, stage)
+    except Exception:
+        logger.exception('Unable to update analysis progress for %s', case_directory)
+        return attempt
+
+
 # ============================================================
 # REQUEST MODELS
 # ============================================================
@@ -59,6 +75,7 @@ class InvestigatorReviewRequest(BaseModel):
     flow_index: int
     decision: str
     notes: str = ""
+    analysis_id: str | None = None
 
 # ============================================================
 # SHA-256
@@ -98,6 +115,10 @@ def calculate_sha256(
 def start_analysis(
     request: AnalysisRequest
 ):
+
+    case_lock = None
+    attempt = None
+    case_directory = None
 
     print(
         "\n==============================",
@@ -220,6 +241,12 @@ def start_analysis(
                 detail="Case directory not found."
             )
 
+        # Analysis writes shared artifacts within a case. Keep attempts in this
+        # backend process from racing or overwriting one another's status.
+        case_lock = acquire_case(case_directory)
+        if case_lock is None:
+            raise HTTPException(status_code=409, detail='Analysis is already running for this case.')
+
 
         if not evidence_file.exists():
 
@@ -247,6 +274,10 @@ def start_analysis(
                 status_code=400,
                 detail="Unsupported evidence format."
             )
+
+
+        attempt = begin_attempt(case_directory, safe_file_name)
+        attempt = _record_stage(case_directory, attempt, 'Verifying evidence integrity')
 
 
         # =====================================================
@@ -281,6 +312,7 @@ def start_analysis(
         )
 
 
+        attempt = _record_stage(case_directory, attempt, 'Reading captured packets')
         packets = extract_packets(
             evidence_file
         )
@@ -345,6 +377,7 @@ def start_analysis(
         )
 
 
+        attempt = _record_stage(case_directory, attempt, 'Extracting network flow features')
         cicflowmeter_csv = (
             generate_flow_csv(
                 evidence_file=evidence_file,
@@ -371,6 +404,7 @@ def start_analysis(
         )
 
 
+        attempt = _record_stage(case_directory, attempt, 'Classifying network flows')
         ml_result = (
             classify_flow_csv(
                 cicflowmeter_csv
@@ -455,7 +489,6 @@ def start_analysis(
                 "in the expected list format."
             )
 
-
         for finding in ml_findings:
 
             if not isinstance(
@@ -522,6 +555,7 @@ def start_analysis(
         )
 
 
+        attempt = _record_stage(case_directory, attempt, 'Generating SHAP explanations')
         shap_result = (
             explain_flow_csv(
                 ml_result,
@@ -544,11 +578,32 @@ def start_analysis(
         )
 
 
+        # Optional signature analysis; alerts are separate from model predictions.
+        attempt = _record_stage(case_directory, attempt, 'Checking optional Suricata analysis')
+        suricata_result = analyze_suricata(evidence_file)
+        if (suricata_result.get('status') == 'completed' and
+                suricata_result.get('capture_sha256', '').lower() != file_hash.lower()):
+            raise RuntimeError('Suricata analyzed a copy that does not match the case evidence.')
+        incidents = build_incidents(ml_findings, packets, file_hash)
+        case_recommendations = build_case_recommendations(ml_findings, incidents, file_hash)
+        rag_enabled = os.environ.get('FORENXAI_RAG_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+        if rag_enabled:
+            attempt = _record_stage(case_directory, attempt, 'Generating optional source-grounded suggestions')
+        case_recommendations = generate_case_rag(case_recommendations, enabled=rag_enabled)
+
+        # Recheck the original capture after extraction: packet digests and the
+        # case hash must refer to the same unchanged evidence file.
+        attempt = _record_stage(case_directory, attempt, 'Verifying and saving results')
+        if calculate_sha256(evidence_file) != file_hash:
+            raise RuntimeError("Evidence capture changed during analysis; results were not saved.")
+
         # =====================================================
         # CONSTRUCT ANALYSIS JSON
         # =====================================================
 
         analysis_result = {
+
+            "analysis_id": uuid4().hex,
 
             "case_id":
                 request.case_id,
@@ -591,12 +646,21 @@ def start_analysis(
                         "summary"
                     ],
 
+                "model_info": ml_result.get("model_info"),
+
                 "findings":
                     ml_findings
             },
 
+            "flow_extraction": (json.loads(cicflowmeter_csv.with_suffix(".metadata.json").read_text(encoding="utf-8"))
+                                if cicflowmeter_csv.with_suffix(".metadata.json").exists() else None),
+
+
 
             "shap_analysis": {
+                "explanation_method": shap_result.get("explanation_method"),
+                "output_space": shap_result.get("output_space"),
+                "interpretation": shap_result.get("interpretation"),
 
                 "total_flows":
                     shap_result[
@@ -616,7 +680,11 @@ def start_analysis(
 
 
             "packets":
-                packets
+                packets,
+
+            "incident_analysis": incidents,
+            "case_recommendations": case_recommendations,
+            "suricata_analysis": suricata_result
         }
 
 
@@ -661,7 +729,6 @@ def start_analysis(
             analysis_file
         )
 
-
         # =====================================================
         # VERIFY ANALYSIS FILE
         # =====================================================
@@ -693,6 +760,15 @@ def start_analysis(
                 "analysis.json was created "
                 "but contains 0 bytes."
             )
+
+        # The result is now committed. A bookkeeping error must not turn a
+        # successful analysis into a failed one or overwrite the saved result.
+        attempt_record_warning = None
+        try:
+            attempt = finish_attempt(case_directory, attempt)
+        except Exception:
+            attempt_record_warning = 'The result was saved, but the last-attempt record could not be updated.'
+            logger.exception('Analysis saved but attempt record update failed | Case ID: %s', request.case_id)
 
 
         print(
@@ -728,6 +804,8 @@ def start_analysis(
 
             "status":
                 "analysis_complete",
+
+            "attempt_record_warning": attempt_record_warning,
 
             "case_id":
                 request.case_id,
@@ -774,6 +852,7 @@ def start_analysis(
                     "class_counts"
                 ],
 
+
             "shap_explanations":
                 shap_result[
                     "total_flows"
@@ -807,6 +886,12 @@ def start_analysis(
 
     except HTTPException as error:
 
+        if attempt is not None and attempt.get('status') == 'running':
+            try:
+                finish_attempt(case_directory, attempt, error.detail)
+            except Exception:
+                logger.exception('Could not record failed analysis attempt | Case ID: %s', request.case_id)
+
         logger.warning(
             "Analysis request rejected | Case ID: %s | "
             "Evidence: %s | HTTP %s | %s",
@@ -820,6 +905,12 @@ def start_analysis(
 
 
     except Exception as error:
+
+        if attempt is not None and attempt.get('status') == 'running':
+            try:
+                finish_attempt(case_directory, attempt, error)
+            except Exception:
+                logger.exception('Could not record failed analysis attempt | Case ID: %s', request.case_id)
 
         print(
             f"[FORENXAI ERROR] "
@@ -847,6 +938,10 @@ def start_analysis(
             )
         )
 
+    finally:
+        if case_lock is not None:
+            case_lock.release()
+
 
 # ============================================================
 # PHASE 16
@@ -855,6 +950,21 @@ def start_analysis(
 
 @router.post("/{case_id}/review")
 def save_review(
+    case_id: str,
+    request: InvestigatorReviewRequest
+):
+    if not re.fullmatch(r"FX-\d{8}-\d{6}", case_id):
+        raise HTTPException(status_code=400, detail="Invalid case ID.")
+    case_lock = acquire_case(get_cases_directory() / case_id)
+    if case_lock is None:
+        raise HTTPException(status_code=409, detail="Analysis or review is already running for this case.")
+    try:
+        return _save_review_locked(case_id, request)
+    finally:
+        case_lock.release()
+
+
+def _save_review_locked(
     case_id: str,
     request: InvestigatorReviewRequest
 ):
@@ -996,6 +1106,14 @@ def save_review(
             )
         )
 
+
+    # A flow index is meaningful only within the result shown to the user.
+    analysis_id = analysis_data.get("analysis_id")
+    if request.analysis_id != analysis_id:
+        raise HTTPException(
+            status_code=409,
+            detail="The case analysis changed. Reload the case before saving this review."
+        )
 
     # ========================================================
     # FIND ML FINDING
@@ -1140,7 +1258,9 @@ def save_review(
                     request.decision,
 
                 notes=
-                    request.notes
+                    request.notes,
+
+                analysis_id=analysis_id
             )
         )
 
@@ -1273,9 +1393,10 @@ def get_investigator_reviews(
 
     try:
 
+        analysis_id = current_analysis_id(case_directory)
         reviews = (
             load_investigator_reviews(
-                case_directory
+                case_directory, analysis_id
             )
         )
 
@@ -1312,6 +1433,8 @@ def get_investigator_reviews(
 
         "case_id":
             case_id,
+
+        "analysis_id": analysis_id,
 
         "total_reviews":
             len(reviews),
@@ -1749,6 +1872,50 @@ def get_flow_narration(
 # GET ANALYSIS
 # ============================================================
 
+@router.get("/{case_id}/packets/{packet_number}/verify")
+def verify_saved_packet(case_id: str, packet_number: int):
+    if not re.fullmatch(r"FX-\d{8}-\d{6}", case_id) or packet_number < 1:
+        raise HTTPException(status_code=400, detail="Invalid case ID or packet number.")
+    case_dir = get_cases_directory() / case_id
+    analysis_file = case_dir / "analysis.json"
+    if not analysis_file.is_file():
+        raise HTTPException(status_code=404, detail="Case analysis not found.")
+    try:
+        with analysis_file.open("r", encoding="utf-8") as f:
+            saved = json.load(f)
+        name = saved.get("file_name", "")
+        if not isinstance(name, str) or not name or Path(name).name != name:
+            raise HTTPException(status_code=400, detail="Invalid saved evidence filename.")
+        evidence_dir = (case_dir / "evidence").resolve()
+        evidence_file = (evidence_dir / name).resolve()
+        if evidence_file.parent != evidence_dir:
+            raise HTTPException(status_code=400, detail="Invalid evidence location.")
+        packet = next((p for p in saved.get("packets", []) if p.get("packet_number") == packet_number), None)
+        if packet is None:
+            raise HTTPException(status_code=404, detail="Packet is not recorded in this case.")
+        return verify_packet_reference(evidence_file, saved.get("sha256"), packet)
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Evidence capture not found.")
+    except (ValueError, json.JSONDecodeError):
+        raise HTTPException(status_code=500, detail="Case analysis could not be read.")
+    except Exception:
+        logger.exception("Packet verification failed | Case ID: %s", case_id)
+        raise HTTPException(status_code=500, detail="Packet verification failed.")
+
+
+@router.get("/{case_id}/progress")
+def analysis_progress(case_id: str):
+    """Return the most recent attempt and its current real processing stage."""
+    if not re.fullmatch(r"FX-\d{8}-\d{6}", case_id):
+        raise HTTPException(status_code=400, detail="Invalid case ID.")
+    case_directory = get_cases_directory() / case_id
+    if not case_directory.is_dir():
+        raise HTTPException(status_code=404, detail="Case directory not found.")
+    return read_attempt(case_directory) or {'status': 'not_started'}
+
+
 @router.get("/{case_id}")
 def get_analysis(
     case_id: str
@@ -1847,5 +2014,23 @@ def get_analysis(
             )
         )
 
+
+    # Older analyses may contain binary research fields. Hide those fields in
+    # the active multiclass view without changing the saved evidence record.
+    analysis_data.pop("research_analysis", None)
+    for finding in analysis_data.get("ml_analysis", {}).get("findings", []):
+        if isinstance(finding, dict):
+            finding.pop("research_blend", None)
+
+    # Recompute for presentation so historical binary flags do not affect triage.
+    # The original saved evidence and analysis remain unchanged.
+    analysis_data["incident_analysis"] = build_incidents(
+        analysis_data.get("ml_analysis", {}).get("findings", []),
+        analysis_data.get("packets", []), analysis_data.get("sha256", ""))
+    if "case_recommendations" not in analysis_data:
+        analysis_data["case_recommendations"] = build_case_recommendations(
+            analysis_data.get("ml_analysis", {}).get("findings", []),
+            analysis_data["incident_analysis"], analysis_data.get("sha256", ""))
+    analysis_data["suricata_analysis"] = public_suricata_result(analysis_data.get("suricata_analysis"))
 
     return analysis_data

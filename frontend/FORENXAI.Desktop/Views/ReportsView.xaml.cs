@@ -261,6 +261,7 @@ public partial class ReportsView : UserControl
             // THREAT FINDINGS
             // =================================================
 
+            CaptureAnalysisText.Text = currentReport.CaptureAnalysis?.DisplayText ?? "Combined analysis unavailable.";
             LoadThreatFindings();
 
 
@@ -568,7 +569,7 @@ public partial class ReportsView : UserControl
     // EXPORT JSON
     // =========================================================
 
-    private void ExportJsonButton_Click(
+    private async void ExportJsonButton_Click(
         object sender,
         RoutedEventArgs e)
     {
@@ -632,19 +633,9 @@ public partial class ReportsView : UserControl
             // SERIALIZE REPORT
             // =================================================
 
-            JsonSerializerOptions options =
-                new JsonSerializerOptions
-                {
-                    WriteIndented =
-                        true
-                };
-
-
-            string json =
-                JsonSerializer.Serialize(
-                    currentReport,
-                    options
-                );
+            string rawJson = await backendApi.GetCaseReportJsonAsync(currentReport.Case.CaseId);
+            using JsonDocument document = JsonDocument.Parse(rawJson);
+            string json = JsonSerializer.Serialize(document.RootElement, new JsonSerializerOptions { WriteIndented = true });
 
 
             // =================================================

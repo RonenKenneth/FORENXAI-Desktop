@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
+using System.Text.Json;
 
 namespace FORENXAI.Desktop.Models;
 
@@ -10,6 +11,9 @@ namespace FORENXAI.Desktop.Models;
 
 public class AnalysisDocument
 {
+    [JsonPropertyName("analysis_id")]
+    public string? AnalysisId { get; set; }
+
     [JsonPropertyName("case_id")]
     public string CaseId { get; set; } = string.Empty;
 
@@ -33,8 +37,13 @@ public class AnalysisDocument
 
     [JsonPropertyName("shap_analysis")]
     public ShapAnalysis? ShapAnalysis { get; set; }
-}
 
+    [JsonPropertyName("incident_analysis")]
+    public IncidentAnalysis? IncidentAnalysis { get; set; }
+
+    [JsonPropertyName("case_recommendations")] public CaseRecommendations? CaseRecommendations { get; set; }
+    [JsonPropertyName("suricata_analysis")] public SuricataAnalysis? SuricataAnalysis { get; set; }
+}
 
 // ============================================================
 // TRAFFIC SUMMARY
@@ -127,7 +136,6 @@ public class MlFinding
 
     [JsonPropertyName("metadata")]
     public FlowMetadata Metadata { get; set; } = new();
-
 
     // ========================================================
     // PHASE 15.3 - RECOMMENDATION
@@ -272,6 +280,15 @@ public class CaseSummary
     [JsonPropertyName("status")]
     public string Status { get; set; } = string.Empty;
 
+    private string? _statusDisplay;
+
+    [JsonPropertyName("status_display")]
+    public string StatusDisplay
+    {
+        get => _statusDisplay ?? Status;
+        set => _statusDisplay = value;
+    }
+
     [JsonPropertyName("evidence_file")]
     public string? EvidenceFile { get; set; }
 
@@ -325,3 +342,135 @@ public class CaseDetailsResponse
     public AnalysisDocument? Analysis { get; set; }
 }
 
+
+public class IncidentAnalysis
+{
+    [JsonPropertyName("incident_count")] public int IncidentCount { get; set; }
+    [JsonPropertyName("review_flow_count")] public int ReviewFlowCount { get; set; }
+    [JsonPropertyName("limitations")] public string Limitations { get; set; } = string.Empty;
+    [JsonPropertyName("incidents")] public List<IncidentCandidate> Incidents { get; set; } = new();
+}
+
+public class IncidentCandidate
+{
+    [JsonPropertyName("incident_id")] public string IncidentId { get; set; } = string.Empty;
+    [JsonPropertyName("source_ip")] public string SourceIp { get; set; } = string.Empty;
+    [JsonPropertyName("flow_count")] public int FlowCount { get; set; }
+    [JsonPropertyName("review_count")] public int ReviewCount { get; set; }
+    [JsonPropertyName("priority_score")] public int PriorityScore { get; set; }
+    [JsonPropertyName("priority_reason")] public string PriorityReason { get; set; } = string.Empty;
+    [JsonPropertyName("timeline")] public List<IncidentEvent> Timeline { get; set; } = new();
+    public string Display => $"{IncidentId} | source {SourceIp} | {FlowCount} flows | {ReviewCount} need review | priority {PriorityScore}/100";
+}
+
+public class IncidentEvent
+{
+    [JsonPropertyName("flow_index")] public JsonElement? FlowIndex { get; set; }
+    [JsonPropertyName("timestamp")] public JsonElement? Timestamp { get; set; }
+    [JsonPropertyName("source_ip")] public JsonElement? SourceIp { get; set; }
+    [JsonPropertyName("source_port")] public JsonElement? SourcePort { get; set; }
+    [JsonPropertyName("destination_ip")] public JsonElement? DestinationIp { get; set; }
+    [JsonPropertyName("destination_port")] public JsonElement? DestinationPort { get; set; }
+    [JsonPropertyName("predicted_class")] public string PredictedClass { get; set; } = string.Empty;
+    [JsonPropertyName("confidence")] public double? Confidence { get; set; }
+    [JsonPropertyName("review_required")] public bool ReviewRequired { get; set; }
+    [JsonPropertyName("review_reasons")] public List<string> ReviewReasons { get; set; } = new();
+    [JsonPropertyName("candidate_packet_numbers")] public List<int> CandidatePacketNumbers { get; set; } = new();
+    [JsonPropertyName("candidate_packet_count")] public int CandidatePacketCount { get; set; }
+    public string Display => $"{Timestamp} | flow {FlowIndex} | {SourceIp}:{SourcePort} → {DestinationIp}:{DestinationPort} | model: {PredictedClass} ({(Confidence.HasValue ? Confidence.Value.ToString("P1") : "unavailable")})\n" +
+        $"{(ReviewRequired ? "Needs review: " + string.Join(", ", ReviewReasons) : "No review flag")} | Candidate packet numbers ({CandidatePacketCount} total): {string.Join(", ", CandidatePacketNumbers)}";
+}
+
+
+public class CaseRecommendations
+{
+    [JsonPropertyName("method")] public string Method { get; set; } = string.Empty;
+    [JsonPropertyName("limitations")] public string Limitations { get; set; } = string.Empty;
+    [JsonPropertyName("recommendations")] public List<CaseRecommendation> Recommendations { get; set; } = new();
+}
+
+public class CaseRecommendation
+{
+    [JsonPropertyName("predicted_class")] public string PredictedClass { get; set; } = string.Empty;
+    [JsonPropertyName("summary")] public string Summary { get; set; } = string.Empty;
+    [JsonPropertyName("actions")] public List<string> Actions { get; set; } = new();
+    [JsonPropertyName("sources")] public List<RecommendationSource> Sources { get; set; } = new();
+    [JsonPropertyName("source_coverage")] public string SourceCoverage { get; set; } = string.Empty;
+    [JsonPropertyName("source_limitations")] public string SourceLimitations { get; set; } = string.Empty;
+    [JsonPropertyName("flow_count")] public int FlowCount { get; set; }
+    [JsonPropertyName("flow_references")] public List<RecommendationFlowReference> FlowReferences { get; set; } = new();
+    [JsonPropertyName("omitted_flow_references")] public int OmittedFlowReferences { get; set; }
+    [JsonPropertyName("rag")] public RagResult? Rag { get; set; }
+}
+
+public class RagResult
+{
+    [JsonPropertyName("status")] public string Status { get; set; } = string.Empty;
+    [JsonPropertyName("suggestions")] public List<RagSuggestion> Suggestions { get; set; } = new();
+    [JsonPropertyName("sources")] public List<RagSource> Sources { get; set; } = new();
+    [JsonPropertyName("limitations")] public string Limitations { get; set; } = string.Empty;
+}
+
+public class RagSuggestion
+{
+    [JsonPropertyName("text")] public string Text { get; set; } = string.Empty;
+    [JsonPropertyName("citations")] public List<string> Citations { get; set; } = new();
+}
+
+public class RagSource
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+    [JsonPropertyName("title")] public string Title { get; set; } = string.Empty;
+    [JsonPropertyName("url")] public string Url { get; set; } = string.Empty;
+    [JsonPropertyName("passage")] public string Passage { get; set; } = string.Empty;
+}
+
+public class RecommendationSource
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+    [JsonPropertyName("title")] public string Title { get; set; } = string.Empty;
+    [JsonPropertyName("url")] public string Url { get; set; } = string.Empty;
+    [JsonPropertyName("relevance")] public string Relevance { get; set; } = string.Empty;
+    [JsonPropertyName("scope")] public string Scope { get; set; } = string.Empty;
+}
+
+public class RecommendationFlowReference
+{
+    [JsonPropertyName("flow_index")] public JsonElement? FlowIndex { get; set; }
+    [JsonPropertyName("incident_id")] public string? IncidentId { get; set; }
+    [JsonPropertyName("timestamp")] public JsonElement? Timestamp { get; set; }
+    [JsonPropertyName("source_ip")] public JsonElement? SourceIp { get; set; }
+    [JsonPropertyName("source_port")] public JsonElement? SourcePort { get; set; }
+    [JsonPropertyName("destination_ip")] public JsonElement? DestinationIp { get; set; }
+    [JsonPropertyName("destination_port")] public JsonElement? DestinationPort { get; set; }
+    [JsonPropertyName("protocol")] public JsonElement? Protocol { get; set; }
+    [JsonPropertyName("candidate_packet_numbers")] public List<int> CandidatePacketNumbers { get; set; } = new();
+    [JsonPropertyName("candidate_packet_count")] public int? CandidatePacketCount { get; set; }
+    [JsonPropertyName("packet_reference_status")] public string PacketReferenceStatus { get; set; } = string.Empty;
+    [JsonPropertyName("candidate_packet_list_truncated")] public bool CandidatePacketListTruncated { get; set; }
+    public string Display => $"Flow {FlowIndex} | {Timestamp} | {SourceIp}:{SourcePort} → {DestinationIp}:{DestinationPort} | protocol {Protocol} | {IncidentId ?? "no incident"}\nCandidate packets: {(CandidatePacketNumbers.Count == 0 ? "none available" : string.Join(", ", CandidatePacketNumbers))} ({PacketReferenceStatus}; {(CandidatePacketListTruncated ? "list truncated" : "list not truncated")})";
+}
+
+public class SuricataAnalysis
+{
+    [JsonPropertyName("mode")] public string? Mode { get; set; }
+    [JsonPropertyName("status")] public string Status { get; set; } = string.Empty;
+    [JsonPropertyName("reason")] public string? Reason { get; set; }
+    [JsonPropertyName("event_counts")] public Dictionary<string, int>? EventCounts { get; set; }
+    [JsonPropertyName("alert_count")] public int AlertCount { get; set; }
+    [JsonPropertyName("alerts_truncated")] public bool AlertsTruncated { get; set; }
+    [JsonPropertyName("rules_sha256")] public string? RulesSha256 { get; set; }
+    [JsonPropertyName("alerts")] public List<SuricataAlert> Alerts { get; set; } = new();
+}
+
+public class SuricataAlert
+{
+    [JsonPropertyName("timestamp")] public string? Timestamp { get; set; }
+    [JsonPropertyName("signature")] public string? Signature { get; set; }
+    [JsonPropertyName("signature_id")] public int SignatureId { get; set; }
+    [JsonPropertyName("src_ip")] public string? SourceIp { get; set; }
+    [JsonPropertyName("src_port")] public int? SourcePort { get; set; }
+    [JsonPropertyName("dest_ip")] public string? DestinationIp { get; set; }
+    [JsonPropertyName("dest_port")] public int? DestinationPort { get; set; }
+    [JsonPropertyName("severity")] public int? Severity { get; set; }
+}

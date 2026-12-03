@@ -7,10 +7,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import hashlib
-import json
+import os
+import csv
 
-import joblib
 import numpy as np
 import pandas as pd
 
@@ -18,552 +17,31 @@ from app.services.logging_service import (
     logger,
 )
 
-from app.utils.runtime_paths import (
-    get_model_directory,
-)
 
-
-# ============================================================
-# PATH CONFIGURATION
-# ============================================================
-
-MODEL_DIRECTORY = (
-    get_model_directory()
-)
-
-
-MODEL_FILE = (
-    MODEL_DIRECTORY
-    / "XGBoost.pkl"
-)
-
-SCALER_FILE = (
-    MODEL_DIRECTORY
-    / "scaler.pkl"
-)
-
-LABEL_ENCODER_FILE = (
-    MODEL_DIRECTORY
-    / "label_encoder.pkl"
-)
-
-FEATURES_FILE = (
-    MODEL_DIRECTORY
-    / "features.pkl"
-)
-
-SHAP_GLOBAL_FILE = (
-    MODEL_DIRECTORY
-    / "shap_global.json"
-)
-
-MANIFEST_FILE = (
-    MODEL_DIRECTORY
-    / "manifest.json"
-)
-
-
-# ============================================================
-# EXPECTED MODEL ARTIFACTS
-# ============================================================
-
-REQUIRED_MODEL_FILES = [
-    FEATURES_FILE,
-    LABEL_ENCODER_FILE,
-    SCALER_FILE,
-    SHAP_GLOBAL_FILE,
-    MODEL_FILE,
-]
-
-
-# ============================================================
-# MODEL CACHE
-# ============================================================
-
+# The previous sixteen-class model is no longer an inference option. Existing
+# saved analyses are still read from their own stored results and provenance.
 _cached_bundle: dict[str, Any] | None = None
 
 
-# ============================================================
-# FILE HASH
-# ============================================================
-
-def _calculate_sha256(
-    file_path: Path
-) -> str:
-    """
-    Calculate SHA-256 for a file.
-    """
-
-    hasher = hashlib.sha256()
-
-    with file_path.open("rb") as file:
-
-        while True:
-
-            chunk = file.read(
-                1024 * 1024
-            )
-
-            if not chunk:
-                break
-
-            hasher.update(
-                chunk
-            )
-
-    return hasher.hexdigest().lower()
-
-
-# ============================================================
-# MANIFEST HELPERS
-# ============================================================
-
-def _get_manifest_entry(
-    manifest: dict[str, Any],
-    file_name: str
-) -> dict[str, Any] | None:
-    """
-    Find an artifact entry in different possible manifest layouts.
-    """
-
-    # --------------------------------------------------------
-    # Format:
-    #
-    # {
-    #     "files": {
-    #         "XGBoost.pkl": {
-    #             "sha256": "...",
-    #             "size": 123
-    #         }
-    #     }
-    # }
-    # --------------------------------------------------------
-
-    files_section = manifest.get(
-        "files"
+def _model_variant() -> str:
+    variant = os.environ.get('FORENXAI_MODEL_VARIANT', '').strip().lower()
+    if variant in ('', 'exploratory-five'):
+        return 'exploratory-five'
+    raise ValueError(
+        f'Unknown FORENXAI_MODEL_VARIANT: {variant!r}. '
+        'Only the exploratory-five research model is supported.'
     )
 
-    if isinstance(
-        files_section,
-        dict
-    ):
-
-        entry = files_section.get(
-            file_name
-        )
-
-        if isinstance(
-            entry,
-            dict
-        ):
-            return entry
-
-
-    # --------------------------------------------------------
-    # Format:
-    #
-    # {
-    #     "artifacts": {
-    #         "XGBoost.pkl": {...}
-    #     }
-    # }
-    # --------------------------------------------------------
-
-    artifacts_section = manifest.get(
-        "artifacts"
-    )
-
-    if isinstance(
-        artifacts_section,
-        dict
-    ):
-
-        entry = artifacts_section.get(
-            file_name
-        )
-
-        if isinstance(
-            entry,
-            dict
-        ):
-            return entry
-
-
-    # --------------------------------------------------------
-    # Format:
-    #
-    # {
-    #     "artifacts": [
-    #         {
-    #             "name": "XGBoost.pkl",
-    #             ...
-    #         }
-    #     ]
-    # }
-    # --------------------------------------------------------
-
-    if isinstance(
-        artifacts_section,
-        list
-    ):
-
-        for entry in artifacts_section:
-
-            if not isinstance(
-                entry,
-                dict
-            ):
-                continue
-
-            name = (
-                entry.get("name")
-                or entry.get("file")
-                or entry.get("filename")
-            )
-
-            if name == file_name:
-                return entry
-
-
-    # --------------------------------------------------------
-    # Format:
-    #
-    # {
-    #     "XGBoost.pkl": {
-    #         "sha256": "...",
-    #         ...
-    #     }
-    # }
-    # --------------------------------------------------------
-
-    direct_entry = manifest.get(
-        file_name
-    )
-
-    if isinstance(
-        direct_entry,
-        dict
-    ):
-        return direct_entry
-
-
-    return None
-
-
-# ============================================================
-# VERIFY MODEL BUNDLE
-# ============================================================
-
-def verify_model_bundle() -> None:
-    """
-    Verify that all model artifacts exist and, when the manifest
-    contains hashes/sizes, verify those values before unpickling.
-    """
-
-    print(
-        "[FORENXAI] Verifying model bundle...",
-        flush=True
-    )
-
-
-    if not MODEL_DIRECTORY.exists():
-
-        raise FileNotFoundError(
-            "FORENXAI model directory was not found:\n"
-            f"{MODEL_DIRECTORY}"
-        )
-
-
-    if not MANIFEST_FILE.exists():
-
-        raise FileNotFoundError(
-            "Model manifest was not found:\n"
-            f"{MANIFEST_FILE}"
-        )
-
-
-    for file_path in REQUIRED_MODEL_FILES:
-
-        if not file_path.exists():
-
-            raise FileNotFoundError(
-                "Required model artifact was not found:\n"
-                f"{file_path}"
-            )
-
-        if file_path.stat().st_size <= 0:
-
-            raise RuntimeError(
-                "Required model artifact is empty:\n"
-                f"{file_path}"
-            )
-
-
-    with MANIFEST_FILE.open(
-        "r",
-        encoding="utf-8"
-    ) as file:
-
-        manifest = json.load(
-            file
-        )
-
-
-    for file_path in REQUIRED_MODEL_FILES:
-
-        entry = _get_manifest_entry(
-            manifest,
-            file_path.name
-        )
-
-
-        # If this manifest version does not contain per-file
-        # metadata, existence verification still succeeds.
-        if entry is None:
-
-            print(
-                f"[OK] {file_path.name}",
-                flush=True
-            )
-
-            continue
-
-
-        # ----------------------------------------------------
-        # Verify size if available
-        # ----------------------------------------------------
-
-        expected_size = (
-            entry.get("size")
-            or entry.get("size_bytes")
-            or entry.get("bytes")
-        )
-
-        if expected_size is not None:
-
-            expected_size = int(
-                expected_size
-            )
-
-            actual_size = (
-                file_path
-                .stat()
-                .st_size
-            )
-
-            if actual_size != expected_size:
-
-                raise RuntimeError(
-                    "Model artifact size mismatch:\n\n"
-                    f"File: {file_path.name}\n"
-                    f"Expected: {expected_size}\n"
-                    f"Actual: {actual_size}"
-                )
-
-
-        # ----------------------------------------------------
-        # Verify SHA-256 if available
-        # ----------------------------------------------------
-
-        expected_hash = (
-            entry.get("sha256")
-            or entry.get("hash")
-            or entry.get("checksum")
-        )
-
-        if expected_hash:
-
-            expected_hash = (
-                str(expected_hash)
-                .strip()
-                .lower()
-            )
-
-            actual_hash = _calculate_sha256(
-                file_path
-            )
-
-            if actual_hash != expected_hash:
-
-                raise RuntimeError(
-                    "Model artifact SHA-256 mismatch:\n\n"
-                    f"File: {file_path.name}\n"
-                    f"Expected: {expected_hash}\n"
-                    f"Actual: {actual_hash}"
-                )
-
-
-        print(
-            f"[OK] {file_path.name}",
-            flush=True
-        )
-
-
-    print(
-        "[FORENXAI] Bundle integrity verified.",
-        flush=True
-    )
-
-
-# ============================================================
-# LOAD MODEL BUNDLE
-# ============================================================
-
-def _load_model_bundle_impl() -> dict[str, Any]:
-    """
-    Load and cache the FORENXAI multiclass XGBoost bundle.
-    """
-
-    global _cached_bundle
-
-
-    if _cached_bundle is not None:
-
-        return _cached_bundle
-
-
-    print(
-        "[FORENXAI] Loading model bundle...",
-        flush=True
-    )
-
-
-    # --------------------------------------------------------
-    # IMPORTANT:
-    # Verify files BEFORE loading pickle/joblib objects.
-    # --------------------------------------------------------
-
-    verify_model_bundle()
-
-
-    model = joblib.load(
-        MODEL_FILE
-    )
-
-    scaler = joblib.load(
-        SCALER_FILE
-    )
-
-    label_encoder = joblib.load(
-        LABEL_ENCODER_FILE
-    )
-
-    features = joblib.load(
-        FEATURES_FILE
-    )
-
-
-    if not isinstance(
-        features,
-        (list, tuple, np.ndarray)
-    ):
-
-        raise RuntimeError(
-            "features.pkl does not contain "
-            "a valid feature sequence."
-        )
-
-
-    features = [
-        str(feature)
-        for feature
-        in features
-    ]
-
-
-    if len(features) != 74:
-
-        raise RuntimeError(
-            "FORENXAI model feature schema is invalid.\n"
-            f"Expected 74 features but found "
-            f"{len(features)}."
-        )
-
-
-    if len(
-        set(features)
-    ) != len(features):
-
-        raise RuntimeError(
-            "features.pkl contains duplicate "
-            "feature names."
-        )
-
-
-    classes = list(
-        label_encoder.classes_
-    )
-
-
-    if len(classes) != 16:
-
-        raise RuntimeError(
-            "FORENXAI class schema is invalid.\n"
-            f"Expected 16 classes but found "
-            f"{len(classes)}."
-        )
-
-
-    _cached_bundle = {
-        "model": model,
-        "scaler": scaler,
-        "label_encoder": label_encoder,
-        "features": features,
-        "classes": classes,
-    }
-
-
-    print(
-        "[FORENXAI] Model bundle loaded successfully.",
-        flush=True
-    )
-
-
-    return _cached_bundle
-
-
-# ============================================================
-# PUBLIC LOGGED MODEL LOADER
-# ============================================================
 
 def load_model_bundle() -> dict[str, Any]:
-    """
-    Load the FORENXAI model bundle with centralized
-    production logging.
-    """
-
+    """Load the hash-pinned five-class research bundle; never fall back."""
     global _cached_bundle
-
-    if _cached_bundle is not None:
-        return _cached_bundle
-
-    logger.info(
-        "Model bundle loading started | Directory: %s",
-        MODEL_DIRECTORY,
-    )
-
-    try:
-        bundle = _load_model_bundle_impl()
-
-    except Exception as error:
-        logger.exception(
-            "Model bundle loading failed | Directory: %s | "
-            "Error: %s: %s",
-            MODEL_DIRECTORY,
-            type(error).__name__,
-            error,
-        )
-        raise
-
-    logger.info(
-        "Model bundle loaded successfully | Model: %s | "
-        "Features: %s | Classes: %s",
-        MODEL_FILE,
-        len(bundle["features"]),
-        len(bundle["classes"]),
-    )
-
-    return bundle
+    _model_variant()  # Reject obsolete and misspelled variants even when cached.
+    if _cached_bundle is None:
+        from app.services.five_class_bundle import load_five_class_bundle
+        _cached_bundle = load_five_class_bundle()
+        logger.warning('Using experimental five-class research model; extraction and labels are unverified.')
+    return _cached_bundle
 
 
 # ============================================================
@@ -596,7 +74,7 @@ def get_model_bundle() -> dict[str, Any]:
 
 def get_expected_features() -> list[str]:
     """
-    Return the frozen 74-feature model schema.
+    Return the selected model's frozen feature schema.
     """
 
     bundle = load_model_bundle()
@@ -796,8 +274,8 @@ def prepare_model_input(
     np.ndarray
 ]:
     """
-    Select the frozen 74 features, sanitize them, and apply the
-    training-time scaler.
+    Select the selected model's frozen features and apply its
+    training-time preprocessing.
 
     Returns:
         raw_feature_frame
@@ -816,6 +294,11 @@ def prepare_model_input(
     dataframe = _normalize_columns(
         dataframe
     )
+
+    if bundle.get('imputer') is not None:
+        duplicates = [name for name in expected_features if list(dataframe.columns).count(name) > 1]
+        if duplicates:
+            raise ValueError('Duplicate required research model features: ' + ', '.join(duplicates))
 
 
     # --------------------------------------------------------
@@ -851,12 +334,21 @@ def prepare_model_input(
 
     # --------------------------------------------------------
     # CRITICAL:
-    # Preserve EXACT feature order from features.pkl.
+    # Preserve the exact feature order recorded in the model bundle.
     # --------------------------------------------------------
 
     feature_frame = dataframe[
         expected_features
     ].copy()
+
+    if bundle.get('imputer') is not None:
+        # Match training exactly: median imputation, then the saved scaler,
+        # finally float32. Missing columns are rejected above, never imputed.
+        numeric = feature_frame.apply(pd.to_numeric, errors='raise').replace([np.inf, -np.inf], np.nan)
+        matrix = np.asarray(bundle['scaler'].transform(bundle['imputer'].transform(numeric)), dtype=np.float32)
+        if matrix.shape != (len(dataframe), len(expected_features)) or not np.isfinite(matrix).all():
+            raise ValueError('Five-class preprocessing produced an invalid model matrix.')
+        return numeric, matrix
 
 
     # --------------------------------------------------------
@@ -1075,7 +567,7 @@ def classify_dataframe(
     dataframe: pd.DataFrame
 ) -> dict[str, Any]:
     """
-    Run the 16-class FORENXAI XGBoost classifier on a
+    Run the selected FORENXAI XGBoost classifier on a
     CICFlowMeter dataframe.
     """
 
@@ -1197,7 +689,7 @@ def classify_dataframe(
 
         raise RuntimeError(
             "XGBoost probability class count "
-            "does not match label_encoder.pkl."
+            "does not match the model class order."
         )
 
 
@@ -1368,6 +860,9 @@ def classify_dataframe(
             class_counts,
     }
 
+    model_info = bundle['model_info']
+    summary['model_info'] = model_info
+
 
     print(
         "[FORENXAI] XGBoost classification complete.",
@@ -1399,6 +894,8 @@ def classify_dataframe(
     return {
         "summary": summary,
         "findings": findings,
+        "model_info": model_info,
+        "_model_bundle": bundle,
 
         # Internal values used by SHAP.
         # These objects are NOT intended to be JSON serialized.
@@ -1463,6 +960,13 @@ def _classify_flow_csv_impl(
     )
 
 
+    if _model_variant() == 'exploratory-five':
+        with flow_csv.open('r', encoding='utf-8-sig', newline='') as source:
+            header = [name.strip() for name in next(csv.reader(source))]
+        duplicates = [name for name in get_expected_features() if header.count(name) > 1]
+        if duplicates:
+            raise ValueError('Duplicate required research model features: ' + ', '.join(duplicates))
+
     dataframe = pd.read_csv(
         flow_csv,
         low_memory=False
@@ -1490,7 +994,6 @@ def _classify_flow_csv_impl(
     result = classify_dataframe(
         dataframe
     )
-
 
     # Store the CSV path as JSON-friendly text.
     result["flow_csv"] = str(

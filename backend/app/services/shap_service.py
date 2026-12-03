@@ -41,6 +41,9 @@ def _generate_shap_explanations_impl(
         }
     """
 
+    if not isinstance(top_n, int) or isinstance(top_n, bool) or top_n < 1:
+        raise ValueError("top_n must be a positive integer.")
+
     if ml_result is None:
         raise ValueError(
             "ML result was not provided to SHAP."
@@ -68,7 +71,9 @@ def _generate_shap_explanations_impl(
     # LOAD MODEL BUNDLE
     # ==================================
 
-    bundle = load_model_bundle()
+    # Explain the exact bundle that produced this result, even if selection
+    # changes between classification and explanation.
+    bundle = ml_result.get('_model_bundle') or load_model_bundle()
 
     model = bundle["model"]
     scaler = bundle["scaler"]
@@ -342,6 +347,25 @@ def _generate_shap_explanations_impl(
     else:
         normalized_base_values = None
 
+    if normalized_base_values is None:
+        raise ValueError("Unsupported SHAP base-value shape; cannot reconstruct class scores.")
+    if not np.isfinite(normalized_values).all() or not np.isfinite(normalized_base_values).all():
+        raise ValueError("SHAP returned non-finite contributions or base values.")
+
+    # Check all classes, not only the class selected for display. The current
+    # desktop bundle is XGBoost: TreeSHAP's additive space is its raw margin,
+    # while the displayed confidence is a softmax probability. A future model
+    # family must provide and validate its own explanation contract rather
+    # than being silently interpreted as XGBoost margins.
+    margins = np.asarray(model.predict(scaled_matrix, output_margin=True), dtype=np.float64)
+    expected_shape = (number_of_rows, number_of_classes)
+    if margins.shape != expected_shape or not np.isfinite(margins).all():
+        raise ValueError("Model returned invalid multiclass raw margins for SHAP verification.")
+    reconstructed = normalized_base_values + normalized_values.sum(axis=1)
+    if not np.allclose(reconstructed, margins, rtol=5e-4, atol=5e-5):
+        raise ValueError("SHAP contributions do not reconstruct the model's class margins.")
+    max_additivity_error = float(np.max(np.abs(reconstructed - margins))) if margins.size else 0.0
+
     # ==================================
     # BUILD FLOW EXPLANATIONS
     # ==================================
@@ -457,6 +481,7 @@ def _generate_shap_explanations_impl(
                     feature_name
                 ]
             )
+            imputed = False
 
             # Convert raw value to JSON-safe number.
             try:
@@ -467,13 +492,15 @@ def _generate_shap_explanations_impl(
                 if not np.isfinite(
                     raw_value
                 ):
-                    raw_value = 0.0
+                    imputed = bundle.get('imputer') is not None
+                    raw_value = float(bundle['imputer'].statistics_[feature_index]) if imputed else 0.0
 
             except (
                 TypeError,
                 ValueError
             ):
-                raw_value = 0.0
+                imputed = bundle.get('imputer') is not None
+                raw_value = float(bundle['imputer'].statistics_[feature_index]) if imputed else 0.0
 
             # ==================================
             # DIRECTION
@@ -499,6 +526,8 @@ def _generate_shap_explanations_impl(
 
                     "raw_value":
                         raw_value,
+
+                    "input_was_imputed": imputed,
 
                     "shap_value":
                         shap_value,
@@ -547,6 +576,8 @@ def _generate_shap_explanations_impl(
                         contributor[
                             "raw_value"
                         ],
+
+                    "input_was_imputed": contributor["input_was_imputed"],
 
                     "shap_value":
                         contributor[
@@ -611,6 +642,10 @@ def _generate_shap_explanations_impl(
 
             "contributors":
                 ranked_contributors,
+            # The UI shows only the largest contributions. This total includes
+            # every feature and can be added to the base to recover the margin.
+            "all_feature_contributions_sum": float(np.sum(flow_shap_values)),
+            "predicted_class_raw_score": float(base_value + np.sum(flow_shap_values)),
         }
 
         if base_value is not None:
@@ -637,6 +672,10 @@ def _generate_shap_explanations_impl(
     )
 
     return {
+        "explanation_method": "TreeSHAP, tree-path-dependent background",
+        "output_space": "raw class score (margin), not probability",
+        "max_additivity_error": max_additivity_error,
+        "interpretation": "Contributions change the predicted class raw score relative to its base value; they do not establish causation. Only the top contributors are displayed.",
         "total_flows":
             len(explanations),
 

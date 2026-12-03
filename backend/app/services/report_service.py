@@ -1,3 +1,7 @@
+from app.services.capture_analysis_service import build_capture_analysis
+from app.services.suricata_service import public_result as public_suricata_result
+from app.services.incident_service import build_incidents
+from app.services.recommendation_service import build_case_recommendations
 from pathlib import Path
 import json
 
@@ -75,7 +79,7 @@ def _build_case_report_impl(
 
     reviews = (
         load_investigator_reviews(
-            case_directory
+            case_directory, analysis_data.get("analysis_id")
         )
     )
 
@@ -370,6 +374,11 @@ def _build_case_report_impl(
     # FINAL REPORT OBJECT
     # ========================================================
 
+    incidents = build_incidents(findings, analysis_data.get("packets", []), analysis_data.get("sha256", ""))
+    case_recommendations = analysis_data.get("case_recommendations")
+    if not isinstance(case_recommendations, dict):
+        case_recommendations = build_case_recommendations(findings, incidents, analysis_data.get("sha256", ""))
+
     report = {
 
         "report_type":
@@ -402,10 +411,19 @@ def _build_case_report_impl(
         "ml_summary":
             ml_summary,
 
+        "model_info": ml_analysis.get("model_info") or ml_summary.get("model_info"),
+
+        "flow_extraction": analysis_data.get("flow_extraction"),
 
         "review_summary":
             review_summary,
 
+
+        "capture_analysis": build_capture_analysis(findings, analysis_data.get("shap_analysis")),
+        "detailed_analysis": {"flow_findings": findings, "shap_analysis": analysis_data.get("shap_analysis") or {}},
+        "incident_analysis": incidents,
+        "case_recommendations": case_recommendations,
+        "suricata_analysis": public_suricata_result(analysis_data.get("suricata_analysis")),
 
         "threat_findings":
             threat_findings,

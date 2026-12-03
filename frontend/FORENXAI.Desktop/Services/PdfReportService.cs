@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using FORENXAI.Desktop.Models;
 
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -292,6 +293,25 @@ public static class PdfReportService
                                     // ML SUMMARY
                                     // =================================
 
+                                    if (report.ModelInfo is { } modelInfo)
+                                    {
+                                        column.Item().Text("Model Information").SemiBold();
+                                        column.Item().Table(table =>
+                                        {
+                                            table.ColumnsDefinition(columns =>
+                                            {
+                                                columns.ConstantColumn(120);
+                                                columns.RelativeColumn();
+                                            });
+                                            AddInfoRow(table, "Model", modelInfo.Id);
+                                            AddInfoRow(table, "Status", modelInfo.Status);
+                                            AddInfoRow(table, "Classes", string.Join(", ", modelInfo.Classes));
+                                            AddInfoRow(table, "Model SHA-256", modelInfo.ModelSha256 ?? "Not recorded");
+                                            AddInfoRow(table, "Preprocessor SHA-256", modelInfo.PreprocessorSha256 ?? "Not recorded");
+                                            AddInfoRow(table, "Limitations", modelInfo.Limitations);
+                                        });
+                                    }
+
                                     column.Item()
                                         .Element(
                                             container =>
@@ -540,48 +560,18 @@ public static class PdfReportService
 
 
                                     // =================================
-                                    // THREAT FINDINGS
-                                    // =================================
-
-                                    column.Item()
-                                        .Element(
-                                            container =>
-                                                SectionTitle(
-                                                    container,
-                                                    "5. Threat Findings"
-                                                )
-                                        );
-
-
-                                    if (
-                                        report
-                                            .ThreatFindings
-                                            .Count
-                                        == 0
-                                    )
-                                    {
-                                        column.Item()
-                                            .Text(
-                                                "No threat findings were recorded."
-                                            );
-                                    }
+                                    // Detailed flow explanations remain available in the app and JSON export.
+                                    // The PDF is a concise capture-wide summary.
+                                    column.Item().Element(container => SectionTitle(container, "5. Combined attack analysis and recommendations"));
+                                    column.Item().Text(report.CaptureAnalysis?.DisplayText ?? "Combined analysis is unavailable.");
+                                    column.Item().Element(container => SectionTitle(container, "Priority, flow links, Suricata and detailed recommendations"));
+                                    column.Item().Text(ReportNarrativeFormatter.Format(report));
+                                    column.Item().Element(container => SectionTitle(container, "Detailed flow findings"));
+                                    if (report.ThreatFindings.Count == 0)
+                                        column.Item().Text("No non-benign flow predictions.");
                                     else
-                                    {
-                                        foreach (
-                                            ReportThreatFinding finding
-                                            in report.ThreatFindings
-                                        )
-                                        {
-                                            column.Item()
-                                                .Element(
-                                                    container =>
-                                                        ThreatFinding(
-                                                            container,
-                                                            finding
-                                                        )
-                                                );
-                                        }
-                                    }
+                                        foreach (ReportThreatFinding finding in report.ThreatFindings)
+                                            column.Item().Element(container => ThreatFinding(container, finding));
 
 
                                     // =================================
@@ -593,7 +583,7 @@ public static class PdfReportService
                                             container =>
                                                 SectionTitle(
                                                     container,
-                                                    "6. Methodology and Interpretation"
+                                                    "7. Methodology and Interpretation"
                                                 )
                                         );
 
@@ -603,9 +593,10 @@ public static class PdfReportService
                                             "FORENXAI performs flow-based network analysis " +
                                             "using an XGBoost multiclass classifier. " +
                                             "TreeSHAP is used to identify the features that " +
-                                            "supported or opposed each model prediction. " +
-                                            "Recommendations are taken from the response " +
-                                            "playbook associated with the predicted class. " +
+                                            "increased or decreased the predicted class raw score, not probability changes or causal effects. " +
+                                            "Recommendations are curated review suggestions " +
+                                            "associated with each predicted class. Optional generated suggestions, " +
+                                            "when available, are shown with their citations. " +
                                             "Investigator review decisions remain separate " +
                                             "from the automated model output."
                                         );
@@ -906,6 +897,10 @@ public static class PdfReportService
                         );
 
 
+                    foreach (string key in new[] { "Timestamp", "Src IP", "Src Port", "Dst IP", "Dst Port", "Protocol" })
+                        if (finding.Metadata.TryGetValue(key, out object? value) && value != null)
+                            column.Item().Text($"{key}: {value}");
+
                     // =========================================
                     // SHAP CONTRIBUTORS
                     // =========================================
@@ -943,10 +938,10 @@ public static class PdfReportService
                                 switch
                                 {
                                     "supports_prediction"
-                                        => "Supports",
+                                        => "Increases predicted class raw score",
 
                                     "opposes_prediction"
-                                        => "Opposes",
+                                        => "Decreases predicted class raw score",
 
                                     _
                                         => "Neutral"

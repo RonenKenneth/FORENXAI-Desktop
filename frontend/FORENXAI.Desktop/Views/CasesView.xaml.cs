@@ -174,8 +174,9 @@ public partial class CasesView : UserControl
         }
 
 
-        StatusText.Text =
-            $"Ready to open {selectedCase.CaseId}.";
+        StatusText.Text = selectedCase.StatusDisplay == selectedCase.Status
+            ? $"Ready to open {selectedCase.CaseId}."
+            : $"{selectedCase.StatusDisplay}. You can open the previously saved result for {selectedCase.CaseId}.";
     }
 
 

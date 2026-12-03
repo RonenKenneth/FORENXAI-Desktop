@@ -1,0 +1,14 @@
+# Python 3.12 runtime. Model-related versions match the multiclass bundle's
+# manifest and were smoke-tested for inference and SHAP on macOS; Windows
+# installation and end-to-end PCAP analysis still require validation.
+# Install optional narration separately from requirements-narration.txt.
+fastapi==0.116.2
+uvicorn==0.54.0
+pydantic==2.8.2
+numpy==2.4.6
+pandas==2.2.2
+scikit-learn==1.9.0
+xgboost==3.2.0
+shap==0.51.0
+scapy==2.6.1
+joblib==1.5.3

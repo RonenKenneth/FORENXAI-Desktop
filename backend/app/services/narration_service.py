@@ -221,12 +221,12 @@ def _normalize_feature(
 
 
     direction = (
-        "supports"
+        "increases_predicted_class_raw_score"
         if shap_value > 0
         else (
-            "opposes"
+            "decreases_predicted_class_raw_score"
             if shap_value < 0
-            else "neutral"
+            else "no_change_in_class_raw_score"
         )
     )
 
@@ -314,7 +314,7 @@ def _build_fallback_explanation(
 
         parts.append(
             "The strongest TreeSHAP features "
-            f"supporting this prediction were {names}."
+            f"increasing the predicted class's raw score were {names}."
         )
 
 
@@ -332,7 +332,7 @@ def _build_fallback_explanation(
 
 
         parts.append(
-            "Features that opposed the prediction "
+            "Features that decreased the predicted class's raw score "
             f"included {names}."
         )
 
@@ -455,8 +455,9 @@ STRICT RULES:
 12. Do not claim that a value is high, low, unusual, suspicious,
     normal, or abnormal unless such a comparison is explicitly
     supplied.
-13. Positive SHAP values support the model's predicted class.
-14. Negative SHAP values oppose the model's predicted class.
+13. Positive SHAP values increase the predicted class raw score.
+14. Negative SHAP values decrease the predicted class raw score.
+    Contributions are not probabilities and do not establish causation.
 15. Mention the actual feature value and SHAP contribution.
 16. Do not provide remediation advice.
 17. Write one concise paragraph only.
@@ -483,9 +484,9 @@ the evidence above.
 A correct style is:
 
 "The XGBoost classifier predicted [class]. Feature A, with a
-value of X and SHAP contribution of +Y, supported the
-prediction. Feature B, with a SHAP contribution of -Z,
-opposed the prediction."
+value of X and SHAP contribution of +Y, increased the
+predicted class's raw score. Feature B, with a SHAP contribution
+of -Z, decreased that score."
 
 Do not add an interpretation beyond those supplied facts.
 """.strip()

@@ -551,9 +551,8 @@
                               SelectionChanged="FilterComboBox_SelectionChanged">
                         <ComboBoxItem Content="All Priorities"
                                       IsSelected="True"/>
-                        <ComboBoxItem Content="High"/>
-                        <ComboBoxItem Content="Medium"/>
-                        <ComboBoxItem Content="Low"/>
+                        <ComboBoxItem Content="Priority assigned"/>
+                        <ComboBoxItem Content="Priority unavailable"/>
                     </ComboBox>
 
                 </StackPanel>
@@ -808,65 +807,22 @@
                                         Width="180"/>
 
                     <DataGridTemplateColumn Header="Priority"
-                                            SortMemberPath="PriorityRank"
+                                            SortMemberPath="PriorityScoreSort"
                                             Width="105">
-
                         <DataGridTemplateColumn.CellTemplate>
-
                             <DataTemplate>
-
-                                <Border x:Name="PriorityBadge"
-                                        Background="#334155"
+                                <Border Background="#334155"
                                         CornerRadius="10"
                                         Padding="8,3"
-                                        HorizontalAlignment="Left">
-
-                                    <TextBlock x:Name="PriorityBadgeText"
-                                               Text="{Binding Priority}"
+                                        HorizontalAlignment="Left"
+                                        ToolTip="{Binding PriorityReason}">
+                                    <TextBlock Text="{Binding PriorityDisplay}"
                                                Foreground="#CBD5E1"
                                                FontSize="11"
                                                FontWeight="SemiBold"/>
-
                                 </Border>
-
-                                <DataTemplate.Triggers>
-
-                                    <DataTrigger Binding="{Binding Priority}"
-                                                 Value="High">
-                                        <Setter TargetName="PriorityBadge"
-                                                Property="Background"
-                                                Value="#7F1D1D"/>
-                                        <Setter TargetName="PriorityBadgeText"
-                                                Property="Foreground"
-                                                Value="#FECACA"/>
-                                    </DataTrigger>
-
-                                    <DataTrigger Binding="{Binding Priority}"
-                                                 Value="Medium">
-                                        <Setter TargetName="PriorityBadge"
-                                                Property="Background"
-                                                Value="#78350F"/>
-                                        <Setter TargetName="PriorityBadgeText"
-                                                Property="Foreground"
-                                                Value="#FDE68A"/>
-                                    </DataTrigger>
-
-                                    <DataTrigger Binding="{Binding Priority}"
-                                                 Value="Low">
-                                        <Setter TargetName="PriorityBadge"
-                                                Property="Background"
-                                                Value="#14532D"/>
-                                        <Setter TargetName="PriorityBadgeText"
-                                                Property="Foreground"
-                                                Value="#BBF7D0"/>
-                                    </DataTrigger>
-
-                                </DataTemplate.Triggers>
-
                             </DataTemplate>
-
                         </DataGridTemplateColumn.CellTemplate>
-
                     </DataGridTemplateColumn>
 
                     <DataGridTextColumn Header="Confidence"

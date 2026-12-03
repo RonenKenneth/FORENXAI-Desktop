@@ -167,7 +167,8 @@ def get_model_directory() -> Path:
 def get_model_file_path() -> Path:
     return (
         get_model_directory()
-        / "XGBoost.pkl"
+        / "exploratory_five_class"
+        / "selected.joblib"
     )
     
 def get_llm_directory() -> Path:

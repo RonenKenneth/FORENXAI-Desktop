@@ -55,7 +55,7 @@ public partial class InvestigationView : UserControl
 
         rowsView.SortDescriptions.Add(
             new SortDescription(
-                nameof(InvestigationRow.Confidence),
+                nameof(InvestigationRow.PriorityScoreSort),
                 ListSortDirection.Descending
             )
         );
@@ -138,6 +138,13 @@ public partial class InvestigationView : UserControl
                             == finding.FlowIndex
                     );
 
+                // The group score is a review-order heuristic, not model
+                // confidence. Older analyses may not contain incident groups.
+                IncidentCandidate? incident = analysis.IncidentAnalysis?.Incidents?
+                    .FirstOrDefault(group => group.Timeline.Any(entry =>
+                        int.TryParse(entry.FlowIndex?.ToString(), out int index)
+                        && index == finding.FlowIndex));
+
 
                 rows.Add(
                     new InvestigationRow
@@ -150,6 +157,10 @@ public partial class InvestigationView : UserControl
 
                         Confidence =
                             finding.Confidence,
+
+                        GroupPriorityScore = incident?.PriorityScore,
+                        PriorityReason = incident?.PriorityReason ??
+                            "No group priority was recorded for this flow.",
 
                         SourceDisplay =
                             BuildEndpoint(
@@ -373,7 +384,7 @@ public partial class InvestigationView : UserControl
             )
             &&
             !string.Equals(
-                row.Priority,
+                row.PriorityAvailability,
                 priorityFilter,
                 StringComparison.OrdinalIgnoreCase
             )
@@ -819,20 +830,17 @@ public partial class InvestigationView : UserControl
         public string ConfidenceDisplay =>
             $"{Confidence:P2}";
 
-        public string Priority =>
-            Confidence >= 0.90
-            ? "High"
-            : Confidence >= 0.70
-                ? "Medium"
-                : "Low";
+        public int? GroupPriorityScore { get; set; }
 
-        public int PriorityRank =>
-            Priority switch
-            {
-                "High" => 1,
-                "Medium" => 2,
-                _ => 3
-            };
+        public string PriorityReason { get; set; } = string.Empty;
+
+        public string PriorityDisplay => GroupPriorityScore.HasValue
+            ? $"{GroupPriorityScore}/100" : "Unavailable";
+
+        public string PriorityAvailability => GroupPriorityScore.HasValue
+            ? "Priority assigned" : "Priority unavailable";
+
+        public int PriorityScoreSort => GroupPriorityScore ?? -1;
 
         public int ReviewPriorityRank =>
             string.Equals(

@@ -1,12 +1,54 @@
 from pathlib import Path
+from hashlib import sha256
 
 from scapy.all import (
     IP,
     IPv6,
+    IPv6ExtHdrHopByHop,
+    IPv6ExtHdrRouting,
+    IPv6ExtHdrFragment,
+    IPv6ExtHdrDestOpt,
+    NoPayload,
     TCP,
     UDP,
     PcapReader
 )
+
+
+_IPV6_EXTENSIONS = (
+    IPv6ExtHdrHopByHop,
+    IPv6ExtHdrRouting,
+    IPv6ExtHdrFragment,
+    IPv6ExtHdrDestOpt,
+)
+
+
+def _outer_network_and_transport(packet):
+    """Return the outer IP header and its own TCP/UDP header, if present.
+
+    Scapy's ``TCP in packet`` searches every encapsulated layer, including
+    traffic quoted inside ICMP errors. Such an inner header must not be paired
+    with the outer IP addresses when constructing packet references.
+    """
+    layer = packet
+    while layer is not None:
+        if isinstance(layer, (IP, IPv6)):
+            break
+        next_layer = getattr(layer, 'payload', None)
+        if next_layer is None or next_layer is layer or isinstance(next_layer, NoPayload):
+            return None, None
+        layer = next_layer
+
+    transport = layer.payload
+    if isinstance(layer, IPv6):
+        while isinstance(transport, _IPV6_EXTENSIONS):
+            # A later fragment does not contain the original transport header.
+            if isinstance(transport, IPv6ExtHdrFragment) and int(transport.offset) != 0:
+                return layer, None
+            transport = transport.payload
+    elif int(layer.frag) != 0:
+        return layer, None
+    return layer, transport if isinstance(transport, (TCP, UDP)) else None
 
 
 def extract_packets(
@@ -32,40 +74,37 @@ def extract_packets(
             destination_ip = None
             protocol_number = 0
 
-            # -----------------------------
-            # IPv4
-            # -----------------------------
-
-            if IP in packet:
+            network, transport = _outer_network_and_transport(packet)
+            if isinstance(network, IP):
 
                 source_ip = str(
-                    packet[IP].src
+                    network.src
                 )
 
                 destination_ip = str(
-                    packet[IP].dst
+                    network.dst
                 )
 
                 protocol_number = int(
-                    packet[IP].proto
+                    network.proto
                 )
 
             # -----------------------------
             # IPv6
             # -----------------------------
 
-            elif IPv6 in packet:
+            elif isinstance(network, IPv6):
 
                 source_ip = str(
-                    packet[IPv6].src
+                    network.src
                 )
 
                 destination_ip = str(
-                    packet[IPv6].dst
+                    network.dst
                 )
 
                 protocol_number = int(
-                    packet[IPv6].nh
+                    network.nh
                 )
 
             else:
@@ -84,22 +123,22 @@ def extract_packets(
             # TCP
             # -----------------------------
 
-            if TCP in packet:
+            if isinstance(transport, TCP):
 
                 protocol = "TCP"
 
                 protocol_number = 6
 
                 source_port = int(
-                    packet[TCP].sport
+                    transport.sport
                 )
 
                 destination_port = int(
-                    packet[TCP].dport
+                    transport.dport
                 )
 
                 tcp_flags = str(
-                    packet[TCP].flags
+                    transport.flags
                 )
 
 
@@ -107,18 +146,18 @@ def extract_packets(
             # UDP
             # -----------------------------
 
-            elif UDP in packet:
+            elif isinstance(transport, UDP):
 
                 protocol = "UDP"
 
                 protocol_number = 17
 
                 source_port = int(
-                    packet[UDP].sport
+                    transport.sport
                 )
 
                 destination_port = int(
-                    packet[UDP].dport
+                    transport.dport
                 )
 
 
@@ -126,6 +165,10 @@ def extract_packets(
 
                 "packet_number":
                     int(packet_number),
+
+                # Scapy retains captured bytes exactly as read, not a reserialized packet.
+                "captured_packet_sha256":
+                    sha256(packet.original).hexdigest() if isinstance(packet.original, bytes) else None,
 
                 "timestamp":
                     float(packet.time),

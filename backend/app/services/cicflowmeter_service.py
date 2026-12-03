@@ -2,6 +2,7 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+from uuid import uuid4
 
 from scapy.utils import PcapNgReader
 
@@ -18,17 +19,26 @@ from app.utils.runtime_paths import (
 # CICFLOWMETER CONFIGURATION
 # ============================================================
 
-CICFLOWMETER_ROOT = Path(
-    r"C:\Tools\CICFlowMeter\CICFlowMeter-master"
+def _configured_path(name: str, default: str | Path) -> Path:
+    """Read a path override at backend startup, retaining the existing defaults."""
+    value = os.environ.get(name, "").strip()
+    return Path(value).expanduser() if value else Path(default)
+
+
+CICFLOWMETER_ROOT = _configured_path(
+    "FORENXAI_CICFLOWMETER_ROOT",
+    r"C:\Tools\CICFlowMeter\CICFlowMeter-master",
 )
 
-MAVEN_EXECUTABLE = Path(
+MAVEN_EXECUTABLE = _configured_path(
+    "FORENXAI_MAVEN_EXECUTABLE",
     r"C:\Tools\apache-maven-3.9.16-bin"
-    r"\apache-maven-3.9.16\bin\mvn.cmd"
+    r"\apache-maven-3.9.16\bin\mvn.cmd",
 )
 
-EDITCAP_EXECUTABLE = Path(
-    r"C:\Program Files\Wireshark\editcap.exe"
+EDITCAP_EXECUTABLE = _configured_path(
+    "FORENXAI_EDITCAP_EXECUTABLE",
+    r"C:\Program Files\Wireshark\editcap.exe",
 )
 
 
@@ -36,18 +46,20 @@ EDITCAP_EXECUTABLE = Path(
 # NATIVE LIBRARY CONFIGURATION
 # ============================================================
 
-JNETPCAP_NATIVE_DIR = Path(
-    r"C:\Tools\CICFlowMeter\CICFlowMeter-master"
-    r"\jnetpcap\win\jnetpcap-1.4.r1425"
+JNETPCAP_NATIVE_DIR = _configured_path(
+    "FORENXAI_JNETPCAP_NATIVE_DIR",
+    CICFLOWMETER_ROOT / "jnetpcap" / "win" / "jnetpcap-1.4.r1425",
 )
 
-INSTALLED_NATIVE_DIR = Path(
+INSTALLED_NATIVE_DIR = _configured_path(
+    "FORENXAI_INSTALLED_NATIVE_DIR",
     r"C:\Tools\CICFlowMeter\installed"
-    r"\CICFlowMeter-4.0\lib\native"
+    r"\CICFlowMeter-4.0\lib\native",
 )
 
-NPCAP_NATIVE_DIR = Path(
-    r"C:\Windows\System32\Npcap"
+NPCAP_NATIVE_DIR = _configured_path(
+    "FORENXAI_NPCAP_NATIVE_DIR",
+    r"C:\Windows\System32\Npcap",
 )
 
 JNETPCAP_NATIVE_CANDIDATES = [
@@ -99,13 +111,15 @@ def _validate_configuration() -> None:
     if not CICFLOWMETER_ROOT.exists():
         raise RuntimeError(
             "CICFlowMeter directory was not found:\n"
-            f"{CICFLOWMETER_ROOT}"
+            f"{CICFLOWMETER_ROOT}\n"
+            "Set FORENXAI_CICFLOWMETER_ROOT before starting the backend."
         )
 
     if not MAVEN_EXECUTABLE.exists():
         raise RuntimeError(
             "Maven executable was not found:\n"
-            f"{MAVEN_EXECUTABLE}"
+            f"{MAVEN_EXECUTABLE}\n"
+            "Set FORENXAI_MAVEN_EXECUTABLE before starting the backend."
         )
 
     pom_file = (
@@ -169,9 +183,9 @@ def _convert_pcapng_to_pcap(
             "Wireshark editcap.exe was not found.\n\n"
             "Expected location:\n"
             f"{EDITCAP_EXECUTABLE}\n\n"
-            "Install Wireshark or update "
-            "EDITCAP_EXECUTABLE in "
-            "cicflowmeter_service.py."
+            "Install Wireshark or set the "
+            "FORENXAI_EDITCAP_EXECUTABLE environment variable "
+            "before starting the backend."
         )
 
     destination_file.parent.mkdir(
@@ -420,7 +434,8 @@ def _build_environment() -> dict[str, str]:
     if not primary_dll.exists():
         raise RuntimeError(
             "Required jNetPcap DLL was not found:\n"
-            f"{primary_dll}"
+            f"{primary_dll}\n"
+            "Set FORENXAI_JNETPCAP_NATIVE_DIR before starting the backend."
         )
 
     # --------------------------------------------------------
@@ -826,55 +841,25 @@ def _run_cicflowmeter(
     # --------------------------------------------------------
     # IMPORTANT
     #
-    # The current CICFlowMeter build can throw a jNetPcap
-    # cleanup error AFTER successfully writing its CSV.
-    #
-    # Therefore:
-    #
-    #     CSV exists + non-empty = usable result
-    #
-    # even if Maven later returns a non-zero code.
+    # A nonempty CSV does not establish that extraction finished.
+    # A failed process may leave partially written output behind.
     # --------------------------------------------------------
 
-    generated_csv = (
-        _find_generated_csv(
-            output_directory,
-            staged_capture,
-            result.returncode
-        )
-    )
-
-
     if result.returncode != 0:
-
-        print(
-            "[FORENXAI] WARNING: Maven returned "
-            "a non-zero exit code, but "
-            "CICFlowMeter produced a valid CSV.",
-            flush=True
+        details = (result.stderr or result.stdout or "No diagnostic output.")[-4000:]
+        raise RuntimeError(
+            "CICFlowMeter failed and any generated CSV may be incomplete. "
+            f"Maven exit code: {result.returncode}.\n{details}"
         )
 
-        print(
-            "[FORENXAI] Continuing with "
-            "the generated CSV.",
-            flush=True
-        )
-
-        logger.warning(
-            "CICFlowMeter Maven returned non-zero exit code "
-            "but produced a valid CSV | Exit code: %s | CSV: %s",
-            result.returncode,
-            generated_csv,
-        )
-
-    else:
-
-        logger.info(
-            "CICFlowMeter process completed normally | "
-            "Exit code: %s | CSV: %s",
-            result.returncode,
-            generated_csv,
-        )
+    generated_csv = _find_generated_csv(
+        output_directory, staged_capture, result.returncode
+    )
+    logger.info(
+        "CICFlowMeter process completed normally | Exit code: %s | CSV: %s",
+        result.returncode,
+        generated_csv,
+    )
 
 
     return (
@@ -1064,16 +1049,9 @@ def _generate_flow_csv_impl(
     # Copy CSV into FORENXAI case
     # ========================================================
     #
-    # Keep the final artifact associated with the ORIGINAL
-    # evidence filename, not the temporary converted filename.
-    #
-    # Examples:
-    #
-    #   test.pcap
-    #       -> test.pcap_Flow.csv
-    #
-    #   capture.pcapng
-    #       -> capture.pcapng_Flow.csv
+    # Preserve the original evidence name and use a unique name for
+    # each run. If a later classification fails, it must not replace
+    # the flow CSV referenced by the previous successful analysis.
     #
     # ========================================================
 
@@ -1081,6 +1059,8 @@ def _generate_flow_csv_impl(
         final_flow_directory
         / (
             evidence_file.name
+            + "_"
+            + uuid4().hex
             + "_Flow.csv"
         )
     )
@@ -1160,6 +1140,11 @@ def _generate_flow_csv_impl(
 # PUBLIC LOGGED SERVICE ENTRY POINT
 # ============================================================
 
+def _use_mac_extractor():
+    import sys
+    return sys.platform == "darwin"
+
+
 def generate_flow_csv(
     evidence_file: Path | str,
     case_id: str
@@ -1176,6 +1161,11 @@ def generate_flow_csv(
     evidence_path = Path(
         evidence_file
     ).resolve()
+
+    # Windows continues to use the existing Java/jNetPcap workflow.
+    if _use_mac_extractor():
+        from app.services.mac_flowmeter import generate_mac_flow_csv
+        return generate_mac_flow_csv(evidence_path, case_id)
 
     logger.info(
         "CICFlowMeter extraction started | Case ID: %s | Evidence: %s",

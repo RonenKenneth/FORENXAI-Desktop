@@ -1,7 +1,5 @@
 from threading import Lock
 
-from llama_cpp import Llama
-
 from app.services.logging_service import (
     logger,
 )
@@ -15,7 +13,7 @@ _llm = None
 _llm_lock = Lock()
 
 
-def get_llm() -> Llama:
+def get_llm():
     global _llm
 
     if _llm is not None:
@@ -38,6 +36,16 @@ def get_llm() -> Llama:
             raise FileNotFoundError(
                 f"Qwen model not found: {model_path}"
             )
+
+        # Narration is optional: keep the backend and deterministic fallback
+        # available when the native llama-cpp-python package is not installed.
+        try:
+            from llama_cpp import Llama
+        except ImportError as error:
+            raise RuntimeError(
+                "Qwen narration requires llama-cpp-python; install it with "
+                "python -m pip install -r requirements-narration.txt"
+            ) from error
 
         print(
             "[FORENXAI] Loading Qwen model...",

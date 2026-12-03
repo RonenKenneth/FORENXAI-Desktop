@@ -3,6 +3,8 @@ import json
 
 from app.services.logging_service import logger
 from app.utils.runtime_paths import get_cases_directory
+from app.services.analysis_attempt_service import display_status, read_attempt
+from app.services.review_service import load_investigator_reviews
 
 
 def list_cases() -> list[dict]:
@@ -69,8 +71,9 @@ def list_cases() -> list[dict]:
             "benign_flows": None,
             "threat_flows": None,
             "threat_percentage": None,
-            "has_reviews": reviews_file.exists(),
+            "has_reviews": False,
             "analysis_exists": analysis_file.exists(),
+            "last_analysis_attempt": read_attempt(case_directory),
         }
 
         # ====================================================
@@ -122,6 +125,9 @@ def list_cases() -> list[dict]:
                 ) as file:
 
                     analysis_data = json.load(file)
+
+                case_record["has_reviews"] = bool(load_investigator_reviews(
+                    case_directory, analysis_data.get("analysis_id")))
 
                 # --------------------------------------------
                 # ACTUAL FORENXAI ANALYSIS STRUCTURE
@@ -246,6 +252,7 @@ def list_cases() -> list[dict]:
 
                 case_record["status"] = "Error"
 
+        case_record['status_display'] = display_status(case_record['status'], case_record['last_analysis_attempt'])
         discovered_cases.append(
             case_record
         )
@@ -392,7 +399,9 @@ def get_case_details(
                     list,
                 ):
 
-                    reviews = loaded_reviews
+                    reviews = [review for review in loaded_reviews
+                               if isinstance(review, dict)
+                               and review.get("analysis_id") == analysis_data.get("analysis_id")]
 
                 else:
 
@@ -434,6 +443,8 @@ def get_case_details(
         "analysis": analysis_data,
         "reviews": reviews,
     }
+    result['last_analysis_attempt'] = read_attempt(case_directory)
+    result['status_display'] = display_status(result['status'], result['last_analysis_attempt'])
 
     logger.info(
         "Existing case load completed | "

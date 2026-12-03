@@ -1,0 +1,5 @@
+Vendored from pycicflowmeter 0.1.0, commit 4432a32e05491c110f78fe80a59ab733b145d2cb
+https://github.com/Shahid-Wani/pycicflowmeter
+Copyright and license: see LICENSE in this directory.
+Local changes: package import; fail extraction on processing errors instead of silently dropping data; correct initial direction for SYN-ACK packets.
+This implementation has not been validated as equivalent to Java CICFlowMeter.

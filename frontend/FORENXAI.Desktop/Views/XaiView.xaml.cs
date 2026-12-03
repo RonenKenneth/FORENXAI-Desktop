@@ -186,6 +186,12 @@ public partial class XaiView : UserControl
                         caseId
                     );
 
+            if (currentReviews?.AnalysisId != currentAnalysis.AnalysisId)
+            {
+                throw new InvalidOperationException(
+                    "The case analysis changed while loading. Please reload the case.");
+            }
+
 
             CaseIdTextBox.Text =
                 caseId;
@@ -1031,7 +1037,8 @@ public partial class XaiView : UserControl
                         caseId,
                         selected.FlowIndex,
                         decision,
-                        notes
+                        notes,
+                        currentAnalysis?.AnalysisId
                     );
 
 
@@ -1055,6 +1062,16 @@ public partial class XaiView : UserControl
                     .GetInvestigatorReviewsAsync(
                         caseId
                     );
+
+            if (currentReviews?.AnalysisId != currentAnalysis?.AnalysisId)
+            {
+                currentReviews = null;
+                ReviewStatusText.Text = "Case changed; reload the analysis.";
+                MessageBox.Show(
+                    "The review was saved for the previous analysis, but the case has since changed. Reload the case to review the new results.",
+                    "FORENXAI", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
 
 
             LoadSavedReview(
@@ -1207,16 +1224,16 @@ public partial class XaiView : UserControl
             strongest.Direction switch
             {
                 "supports_prediction" =>
-                    "supported",
+                    "increased",
 
                 "opposes_prediction" =>
-                    "opposed",
+                    "decreased",
 
                 "neutral" =>
-                    "had a neutral effect on",
+                    "had no effect on",
 
                 _ =>
-                    "influenced"
+                    "affected"
             };
 
 
@@ -1227,7 +1244,7 @@ public partial class XaiView : UserControl
             $"The strongest SHAP contributor was " +
             $"\"{strongest.Feature}\". " +
             $"Its observed value {directionText} " +
-            $"the predicted class. " +
+            $"the predicted class raw score. " +
             $"The table below lists the most influential " +
             $"features for this prediction.";
     }
@@ -1277,10 +1294,10 @@ public partial class XaiView : UserControl
             Direction switch
             {
                 "supports_prediction" =>
-                    "Supports prediction",
+                    "Increases raw score",
 
                 "opposes_prediction" =>
-                    "Opposes prediction",
+                    "Decreases raw score",
 
                 "neutral" =>
                     "Neutral",

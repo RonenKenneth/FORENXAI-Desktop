@@ -17,9 +17,9 @@ public partial class EvidenceView : UserControl
 {
     private string? selectedFilePath;
 
-    private string? caseDirectory;
-
     private string? caseId;
+
+    private bool isBusy;
 
 
     private readonly BackendApiService backendApi;
@@ -43,10 +43,12 @@ public partial class EvidenceView : UserControl
     // BROWSE FOR PCAP / PCAPNG
     // =========================================================
 
-    private void BrowsePcap_Click(
+    private async void BrowsePcap_Click(
         object sender,
         RoutedEventArgs e)
     {
+        if (isBusy) return;
+
         OpenFileDialog dialog =
             new OpenFileDialog
             {
@@ -73,11 +75,25 @@ public partial class EvidenceView : UserControl
         }
 
 
-        selectedFilePath =
-            dialog.FileName;
-
-
-        ProcessEvidence();
+        isBusy = true;
+        bool wasEnabled = StartAnalysisButton.IsEnabled;
+        StartAnalysisButton.IsEnabled = false;
+        try
+        {
+            string casesDirectory = await backendApi.GetCasesDirectoryAsync();
+            ProcessEvidence(dialog.FileName, casesDirectory);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Could not access backend case storage.\n\n" + ex.Message,
+                "Evidence Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            isBusy = false;
+            // A failed acquisition leaves the previous, consistent selection usable.
+            if (!StartAnalysisButton.IsEnabled) StartAnalysisButton.IsEnabled = wasEnabled;
+        }
     }
 
 
@@ -85,11 +101,11 @@ public partial class EvidenceView : UserControl
     // PROCESS EVIDENCE
     // =========================================================
 
-    private void ProcessEvidence()
+    private void ProcessEvidence(string sourcePath, string casesDirectory)
     {
         if (
             string.IsNullOrEmpty(
-                selectedFilePath
+                sourcePath
             )
         )
         {
@@ -101,7 +117,7 @@ public partial class EvidenceView : UserControl
         {
             FileInfo fileInfo =
                 new FileInfo(
-                    selectedFilePath
+                    sourcePath
                 );
 
 
@@ -137,7 +153,7 @@ public partial class EvidenceView : UserControl
             // GENERATE CASE ID
             // =================================================
 
-            caseId =
+            string newCaseId =
                 GenerateCaseId();
 
 
@@ -145,24 +161,27 @@ public partial class EvidenceView : UserControl
             // GET FORENXAI CASE STORAGE DIRECTORY
             // =================================================
 
-            string casesDirectory =
-                GetCasesDirectory();
-
-
-            // =================================================
-            // CREATE CASE DIRECTORY
-            // =================================================
-
-            caseDirectory =
+            string newCaseDirectory =
                 Path.Combine(
                     casesDirectory,
-                    caseId
+                    newCaseId
                 );
+
+            if (Directory.Exists(newCaseDirectory))
+            {
+                throw new IOException("A case already exists for this time. Please try again in a second.");
+            }
+
+            // The marker also prevents two desktop instances that acquired the
+            // same timestamp concurrently from writing into the same case.
+            Directory.CreateDirectory(newCaseDirectory);
+            using (new FileStream(Path.Combine(newCaseDirectory, ".acquisition-claim"),
+                       FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
 
 
             string evidenceDirectory =
                 Path.Combine(
-                    caseDirectory,
+                    newCaseDirectory,
                     "evidence"
                 );
 
@@ -184,9 +203,9 @@ public partial class EvidenceView : UserControl
 
 
             File.Copy(
-                selectedFilePath,
+                sourcePath,
                 destinationPath,
-                true
+                false
             );
 
 
@@ -195,10 +214,6 @@ public partial class EvidenceView : UserControl
              * with the evidence copy stored inside the
              * case directory.
              */
-            selectedFilePath =
-                destinationPath;
-
-
             // =================================================
             // HASH EVIDENCE
             // =================================================
@@ -207,6 +222,10 @@ public partial class EvidenceView : UserControl
                 CalculateSha256(
                     destinationPath
                 );
+
+            // Commit the new selection only after its evidence copy has been hashed.
+            caseId = newCaseId;
+            selectedFilePath = destinationPath;
 
 
             // =================================================
@@ -248,6 +267,8 @@ public partial class EvidenceView : UserControl
 
             StartAnalysisButton.IsEnabled =
                 true;
+
+            StartAnalysisButton.Content = "START FORENSIC ANALYSIS";
 
 
             // =================================================
@@ -361,80 +382,15 @@ public partial class EvidenceView : UserControl
 
 
     // =========================================================
-    // GET FORENXAI CASES DIRECTORY
-    // =========================================================
-
-    private static string GetCasesDirectory()  
-    {
-        /*
-         * If FORENXAI_DATA_DIR is configured,
-         * use the same override as the Python backend.
-         */
-        string? configuredDataDirectory =
-            Environment.GetEnvironmentVariable(
-                "FORENXAI_DATA_DIR"
-            );
-
-
-        string dataDirectory;
-
-
-        if (
-            !string.IsNullOrWhiteSpace(
-                configuredDataDirectory
-            )
-        )
-        {
-            dataDirectory =
-                Path.GetFullPath(
-                    configuredDataDirectory
-                );
-        }
-        else
-        {
-            /*
-             * Production/default location:
-             *
-             * %LOCALAPPDATA%\FORENXAI
-             */
-            string localAppData =
-                Environment.GetFolderPath(
-                    Environment.SpecialFolder.LocalApplicationData
-                );
-
-
-            dataDirectory =
-                Path.Combine(
-                    localAppData,
-                    "FORENXAI"
-                );
-        }
-
-
-        string casesDirectory =
-            Path.Combine(
-                dataDirectory,
-                "cases"
-            );
-
-
-        Directory.CreateDirectory(
-            casesDirectory
-        );
-
-
-        return casesDirectory;
-    }
-
-
-    // =========================================================
     // START FORENSIC ANALYSIS
     // =========================================================
 
-    private async void StartAnalysis_Click(
+    private void StartAnalysis_Click(
         object sender,
         RoutedEventArgs e)
     {
+        if (isBusy) return;
+        isBusy = true;
         try
         {
             // =================================================
@@ -549,21 +505,19 @@ public partial class EvidenceView : UserControl
             // SEND TO PYTHON BACKEND
             // =================================================
 
-            AnalysisResponse? response =
-                await backendApi
-                    .StartAnalysisAsync(
-                        caseId,
-                        fileName
-                    );
-
-
-            if (
-                response == null
-            )
+            var progressWindow = new AnalysisProgressWindow(caseId, fileName, backendApi)
             {
-                throw new Exception(
-                    "The Python backend returned an empty response."
-                );
+                Owner = Window.GetWindow(this)
+            };
+            bool viewResults = progressWindow.ShowDialog() == true;
+            AnalysisResponse? response = progressWindow.Response;
+            if (response == null)
+            {
+                StatusText.Text = "Analysis did not complete";
+                StatusText.Foreground = new SolidColorBrush(Colors.OrangeRed);
+                StartAnalysisButton.Content = "START FORENSIC ANALYSIS";
+                StartAnalysisButton.IsEnabled = true;
+                return;
             }
 
 
@@ -698,42 +652,9 @@ public partial class EvidenceView : UserControl
             }
 
 
-            // =================================================
-            // SHOW COMPLETION MESSAGE
-            // =================================================
-
-            MessageBox.Show(
-                $"FORENXAI analysis completed.\n\n" +
-
-                $"Case ID: {response.CaseId}\n" +
-                $"Evidence: {response.FileName}\n\n" +
-
-                $"Total Packets: {response.TotalPackets:N0}\n" +
-                $"Total Flows: {response.TotalFlows:N0}\n" +
-                $"Total Bytes: {response.TotalBytes:N0}\n\n" +
-
-                $"ML Flows: {response.MlTotalFlows:N0}\n" +
-                $"Benign: {response.BenignFlows:N0}\n" +
-                $"Threats: {response.ThreatFlows:N0}\n" +
-                $"Threat Percentage: {response.ThreatPercentage:F2}%\n\n" +
-
-                $"SHA-256:\n{response.Sha256}\n\n" +
-
-                response.Message,
-
-                "FORENXAI Analysis",
-
-                MessageBoxButton.OK,
-
-                MessageBoxImage.Information
-            );
-
-
-            // =================================================
-            // AUTOMATICALLY OPEN DASHBOARD
-            // =================================================
-
+            // The dashboard opens only when the investigator selects View Results.
             if (
+                viewResults &&
                 Window.GetWindow(this)
                 is MainWindow dashboardWindow
             )
@@ -817,6 +738,10 @@ public partial class EvidenceView : UserControl
                 MessageBoxButton.OK,
                 MessageBoxImage.Error
             );
+        }
+        finally
+        {
+            isBusy = false;
         }
     }
 }

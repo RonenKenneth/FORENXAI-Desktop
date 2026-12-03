@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FORENXAI</title><link rel="stylesheet" href="/mac/assets/style.css?v=20261129-8">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">FX</span><span><strong>FORENXAI</strong><small>NETWORK FORENSICS</small></span></div>
+    <div class="workspace">WORKSPACE</div>
+    <nav aria-label="Workspace navigation">
+      <button class="nav active" data-view="evidence"><span>▣</span> EVIDENCE</button>
+      <button class="nav" data-view="dashboard"><span>▤</span> DASHBOARD</button>
+      <button class="nav" data-view="xai"><span>✦</span> XAI</button>
+      <button class="nav" data-view="investigation"><span>⌕</span> INVESTIGATION</button>
+      <button class="nav" data-view="cases"><span>▦</span> CASES</button>
+      <button class="nav" data-view="reports"><span>▧</span> REPORTS</button>
+    </nav>
+    <div class="sidebar-footer">FORENXAI<br><span>Explainable Network Forensics</span></div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div><b>FORENXAI</b><i></i><span>Cybersecurity &amp; Digital Forensics</span></div><div class="system"><span id="health-dot" class="dot"></span><span id="health-text">Checking system</span></div></header>
+    <div class="content" id="content"></div>
+  </main>
+</div>
+<div id="toast" role="alert" hidden></div>
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="dialog"><div class="dialog-titlebar">▣ &nbsp; FORENXAI Analysis <button id="close-modal" aria-label="Close">×</button></div>
+    <div class="dialog-body"><div class="dialog-heading"><span class="logo small-logo">FX</span><h2 id="modal-title">FORENXAI FORENSIC ANALYSIS</h2></div>
+      <p id="progress-stage">Preparing analysis…</p><div class="progress-track"><div class="progress-bar" id="progress-bar"></div></div><p class="muted" id="elapsed">Elapsed time: 00:00</p>
+      <button id="view-results" class="success full" hidden>View Results</button><button id="dismiss-error" class="secondary full" hidden>Close</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="file" accept=".pcap,.pcapng" hidden>
+<script src="/mac/assets/app.js?v=20261129-8" defer></script>
+</body></html>

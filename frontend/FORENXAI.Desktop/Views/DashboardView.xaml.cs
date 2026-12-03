@@ -44,7 +44,6 @@ public partial class DashboardView : UserControl
         trafficLegendRows = new ObservableCollection<TrafficLegendRow>();
 
         ThreatDataGrid.ItemsSource = threats;
-        ShapDataGrid.ItemsSource = shapRows;
         TrafficLegendItemsControl.ItemsSource = trafficLegendRows;
 
         OpenXaiButton.IsEnabled = false;
@@ -128,6 +127,8 @@ public partial class DashboardView : UserControl
 
             CaseIdTextBox.Text = caseId;
 
+
+            SuricataAnalysisText.Text = ReportNarrativeFormatter.FormatSuricata(currentAnalysis.SuricataAnalysis);
 
             LoadSummary();
             LoadTrafficClassification();
@@ -1190,6 +1191,7 @@ public partial class DashboardView : UserControl
 
     private void ResetDashboard()
     {
+        SuricataAnalysisText.Text = "Load a case to view Suricata results.";
         currentAnalysis = null;
 
         threats.Clear();

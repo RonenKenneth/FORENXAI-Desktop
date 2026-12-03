@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using System.Threading.Tasks;
 
 using FORENXAI.Desktop.Models;
@@ -17,6 +18,7 @@ namespace FORENXAI.Desktop.Services;
 public class BackendApiService
 {
     private readonly HttpClient _httpClient;
+    private readonly HttpClient _analysisClient;
 
 
     // ========================================================
@@ -33,6 +35,14 @@ public class BackendApiService
 
             Timeout = TimeSpan.FromMinutes(5)
         };
+
+        // Extracting a capture may itself take up to ten minutes; model
+        // inference and SHAP run afterwards. Keep ordinary requests bounded.
+        _analysisClient = new HttpClient
+        {
+            BaseAddress = new Uri("http://127.0.0.1:8000"),
+            Timeout = TimeSpan.FromHours(1)
+        };
     }
 
 
@@ -46,6 +56,37 @@ public class BackendApiService
             .GetStringAsync(
                 "/health"
             );
+    }
+
+    public async Task<string> GetCasesDirectoryAsync()
+    {
+        using HttpResponseMessage response = await _httpClient.GetAsync("/configuration/storage");
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException(
+                "The backend did not provide its case storage location. " +
+                "Restart the backend using the current version of FORENXAI.");
+        }
+
+        StorageConfiguration? configuration =
+            await response.Content.ReadFromJsonAsync<StorageConfiguration>();
+        if (string.IsNullOrWhiteSpace(configuration?.CasesDirectory) ||
+            !System.IO.Path.IsPathFullyQualified(configuration.CasesDirectory))
+        {
+            throw new InvalidOperationException("The backend returned an invalid case storage location.");
+        }
+
+        return configuration.CasesDirectory;
+    }
+
+    public async Task<AnalysisProgress?> GetAnalysisProgressAsync(
+        string caseId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(caseId))
+            throw new ArgumentException("Case ID cannot be empty.", nameof(caseId));
+
+        return await _httpClient.GetFromJsonAsync<AnalysisProgress>(
+            $"/analysis/{Uri.EscapeDataString(caseId)}/progress", cancellationToken);
     }
 
 
@@ -90,7 +131,7 @@ public class BackendApiService
 
 
         HttpResponseMessage response =
-            await _httpClient
+            await _analysisClient
                 .PostAsJsonAsync(
                     "/analysis/start",
                     request
@@ -138,6 +179,15 @@ public class BackendApiService
     // ========================================================
     // GET EXISTING ANALYSIS
     // ========================================================
+
+    public async Task<PacketVerificationResult> VerifyPacketAsync(string caseId, int packetNumber)
+    {
+        HttpResponseMessage response = await _httpClient.GetAsync($"/analysis/{Uri.EscapeDataString(caseId)}/packets/{packetNumber}/verify");
+        string body = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode) throw new Exception($"Backend returned {(int)response.StatusCode}: {body}");
+        return System.Text.Json.JsonSerializer.Deserialize<PacketVerificationResult>(body)
+            ?? throw new InvalidOperationException("Empty packet verification response.");
+    }
 
     public async Task<AnalysisDocument?> GetAnalysisAsync(
         string caseId)
@@ -209,7 +259,8 @@ public class BackendApiService
             string caseId,
             int flowIndex,
             string decision,
-            string notes)
+            string notes,
+            string? analysisId)
     {
         if (
             string.IsNullOrWhiteSpace(
@@ -249,6 +300,8 @@ public class BackendApiService
                 FlowIndex = flowIndex,
 
                 Decision = decision,
+
+                AnalysisId = analysisId,
 
                 Notes =
                     notes
@@ -372,6 +425,15 @@ public class BackendApiService
     // PHASE 17
     // GET FORENSIC REPORT
     // ========================================================
+
+    public async Task<string> GetCaseReportJsonAsync(string caseId)
+    {
+        if (string.IsNullOrWhiteSpace(caseId))
+            throw new ArgumentException("Case ID cannot be empty.", nameof(caseId));
+        using HttpResponseMessage response = await _httpClient.GetAsync($"/analysis/{Uri.EscapeDataString(caseId)}/report");
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync();
+    }
 
     public async Task<CaseReportResponse?>
         GetCaseReportAsync(
@@ -694,6 +756,24 @@ public class BackendApiService
 
 }
 
+public class AnalysisProgress
+{
+    [JsonPropertyName("id")]
+    public string? Id { get; set; }
+
+    [JsonPropertyName("status")]
+    public string? Status { get; set; }
+
+    [JsonPropertyName("stage")]
+    public string? Stage { get; set; }
+}
+
+public class StorageConfiguration
+{
+    [JsonPropertyName("cases_directory")]
+    public string CasesDirectory { get; set; } = string.Empty;
+}
+
 
 // ============================================================
 // PHASE 22
@@ -919,6 +999,9 @@ public class AnalysisResponse
 
 public class InvestigatorReviewRequest
 {
+    [JsonPropertyName("analysis_id")]
+    public string? AnalysisId { get; set; }
+
     [JsonPropertyName("flow_index")]
     public int FlowIndex { get; set; }
 
@@ -992,6 +1075,9 @@ public class InvestigatorReviewData
 
 public class InvestigatorReviewsResponse
 {
+    [JsonPropertyName("analysis_id")]
+    public string? AnalysisId { get; set; }
+
     [JsonPropertyName("case_id")]
     public string CaseId { get; set; }
         = string.Empty;
@@ -1039,11 +1125,20 @@ public class CaseReportResponse
     public ReportMlSummary MlSummary { get; set; }
         = new();
 
+    [JsonPropertyName("model_info")]
+    public ReportModelInfo? ModelInfo { get; set; }
 
     [JsonPropertyName("review_summary")]
     public ReportReviewSummary ReviewSummary { get; set; }
         = new();
 
+
+    [JsonPropertyName("incident_analysis")]
+    public IncidentAnalysis? IncidentAnalysis { get; set; }
+
+    [JsonPropertyName("capture_analysis")] public CaptureAnalysis? CaptureAnalysis { get; set; }
+    [JsonPropertyName("case_recommendations")] public CaseRecommendations? CaseRecommendations { get; set; }
+    [JsonPropertyName("suricata_analysis")] public SuricataAnalysis? SuricataAnalysis { get; set; }
 
     [JsonPropertyName("threat_findings")]
     public List<ReportThreatFinding>
@@ -1056,7 +1151,6 @@ public class CaseReportResponse
         InvestigatorReviews { get; set; }
             = new();
 }
-
 
 // ============================================================
 // PHASE 17
@@ -1123,6 +1217,17 @@ public class ReportFlowSummary
 // PHASE 17
 // REPORT ML SUMMARY
 // ============================================================
+
+public class ReportModelInfo
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+    [JsonPropertyName("status")] public string Status { get; set; } = string.Empty;
+    [JsonPropertyName("classes")] public List<string> Classes { get; set; } = new();
+    [JsonPropertyName("feature_count")] public int FeatureCount { get; set; }
+    [JsonPropertyName("model_sha256")] public string? ModelSha256 { get; set; }
+    [JsonPropertyName("preprocessor_sha256")] public string? PreprocessorSha256 { get; set; }
+    [JsonPropertyName("limitations")] public string Limitations { get; set; } = string.Empty;
+}
 
 public class ReportMlSummary
 {
@@ -1219,4 +1324,14 @@ public class ReportThreatFinding
     [JsonPropertyName("investigator_review")]
     public InvestigatorReviewData?
         InvestigatorReview { get; set; }
+}
+public class PacketVerificationResult
+{
+    [JsonPropertyName("status")] public string Status { get; set; } = string.Empty;
+    [JsonPropertyName("message")] public string Message { get; set; } = string.Empty;
+}
+
+public class CaptureAnalysis
+{
+    [JsonPropertyName("display_text")] public string DisplayText { get; set; } = string.Empty;
 }

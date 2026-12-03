@@ -1,0 +1,2 @@
+# Optional local Qwen narration. Also supply the GGUF model file separately.
+llama-cpp-python==0.3.38

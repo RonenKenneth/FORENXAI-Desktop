@@ -18,6 +18,16 @@ VALID_DECISIONS = {
 }
 
 
+def current_analysis_id(case_directory: Path) -> str | None:
+    """Return the saved analysis revision; older cases have no revision."""
+    analysis_file = case_directory / "analysis.json"
+    if not analysis_file.exists():
+        return None
+    with analysis_file.open("r", encoding="utf-8") as file:
+        data = json.load(file)
+    return data.get("analysis_id")
+
+
 # ============================================================
 # SAVE INVESTIGATOR REVIEW
 # ============================================================
@@ -28,7 +38,8 @@ def _save_investigator_review_impl(
     flow_index: int,
     predicted_class: str,
     decision: str,
-    notes: str
+    notes: str,
+    analysis_id: str | None = None,
 ) -> dict:
     """
     Save an investigator review for a specific ML finding.
@@ -113,6 +124,8 @@ def _save_investigator_review_impl(
     # ========================================================
 
     review_record = {
+
+        "analysis_id": analysis_id,
 
         "case_id":
             case_id,
@@ -211,6 +224,7 @@ def _save_investigator_review_impl(
                 "flow_index"
             )
             != flow_index
+            or review.get("analysis_id") != analysis_id
         )
     ]
 
@@ -283,7 +297,8 @@ def save_investigator_review(
     flow_index: int,
     predicted_class: str,
     decision: str,
-    notes: str
+    notes: str,
+    analysis_id: str | None = None,
 ) -> dict:
     """
     Save an investigator review with centralized
@@ -311,6 +326,7 @@ def save_investigator_review(
             predicted_class=predicted_class,
             decision=decision,
             notes=notes,
+            analysis_id=analysis_id,
         )
 
     except FileNotFoundError as error:
@@ -360,7 +376,8 @@ def save_investigator_review(
 # ============================================================
 
 def _load_investigator_reviews_impl(
-    case_directory: Path
+    case_directory: Path,
+    analysis_id: str | None,
 ) -> list:
     """
     Load all investigator reviews for a case.
@@ -451,6 +468,11 @@ def _load_investigator_reviews_impl(
             "does not contain a JSON list."
         )
 
+    # Legacy reviews belong to legacy analyses (both have no revision ID).
+    # Historical reviews remain on disk and are never attached to a rerun.
+    reviews = [review for review in reviews
+               if isinstance(review, dict) and review.get("analysis_id") == analysis_id]
+
 
     # ========================================================
     # SORT REVIEWS
@@ -473,7 +495,8 @@ def _load_investigator_reviews_impl(
 # ============================================================
 
 def load_investigator_reviews(
-    case_directory: Path
+    case_directory: Path,
+    analysis_id: str | None = None,
 ) -> list:
     """
     Load investigator reviews with centralized
@@ -490,9 +513,9 @@ def load_investigator_reviews(
     )
 
     try:
-        reviews = _load_investigator_reviews_impl(
-            case_directory
-        )
+        # Supplying the revision allows callers that already loaded an analysis
+        # to keep that snapshot consistent if a rerun commits concurrently.
+        reviews = _load_investigator_reviews_impl(case_directory, analysis_id)
 
     except FileNotFoundError as error:
         logger.warning(
